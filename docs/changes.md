@@ -3,6 +3,10 @@
 What a host that upgrades from 862eec8 sees, per platform. "Opt-in" items change
 nothing until the host lists them; "default" items apply to every host.
 
+## Next release
+
+- Swift bubble integration: `WidgetBubble.setContentSafeArea(_:)` retains the current value for a recreated host and updates live, preparing and adopting hosts after a caption or timestamp edit. This is a Swift bubble lifecycle helper; the shared SDK policy and other host implementations are unchanged.
+
 ## Unreleased: QuickJS `await using` outside async functions (2026-11-10)
 
 A QuickJS security fix: the fork pin moves one commit to `ca3594d` on top of the v0.6.3 engine. Reported
