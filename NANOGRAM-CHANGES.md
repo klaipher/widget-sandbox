@@ -12,6 +12,9 @@ Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: c498cef (th
   `WidgetHost.swift`), `packages/ios/Tests/WidgetSandboxTests/`.
 - Upstream: no (Apple-only host code).
 
+- Proof wording: the macOS branch (015392fd) changed 9 files against the merge base 3acba1b: 8 are blob-identical to
+  the ones here, and the 9th, `docs/changes.md`, is merged as a union with the Android entries.
+
 ### Bubble safe area (from the macOS app's branch)
 - What: `WidgetBubble.setContentSafeArea(_:)` keeps its value for a recreated host.
 - Where: `packages/ios/Sources/WidgetSandbox/WidgetBubble.swift`.
