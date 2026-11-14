@@ -22,10 +22,10 @@ Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: c498cef (th
 
 ### Nested QuickJS is our fork
 - What: the nested QuickJS submodule (`packages/ios/Sources/CQuickJS/quickjs`) points at https://github.com/klaipher/quickjs.git
-  branch `nanogram` (f6fc68b9) instead of TelegramMessenger/quickjs `ca3594da`. That branch is TelegramMessenger/quickjs
+  branch `nanogram` (7613b6b7) instead of TelegramMessenger/quickjs `ca3594da`. That branch is TelegramMessenger/quickjs
   b526a817 plus the host API of the Nanogram iOS widget runtime (see its NANOGRAM-CHANGES.md); the API is inert unless the host
   uses it, so the sandbox's own behaviour does not change.
-- Where: `.gitmodules`, the gitlink.
+- Where: `.gitmodules` (also `shallow = true`, so recursive clones fetch only the pinned QuickJS commit), the gitlink.
 - Upstream: no.
 
 ### Not yet done

@@ -2,3 +2,4 @@
 	path = packages/ios/Sources/CQuickJS/quickjs
 	url = https://github.com/klaipher/quickjs.git
 	branch = nanogram
+	shallow = true
