@@ -27,5 +27,18 @@ Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: Telegram's 
 - Where: `.gitmodules` (also `shallow = true`, so recursive clones fetch only the pinned QuickJS commit), the gitlink.
 - Upstream: no.
 
+### Bot profile page data, ahead of a tag (Telegram-iOS 13.5)
+- What: the files Telegram-iOS 13.5 vendors from Telegram's untagged `bot-profile` branch (`733594c`, feature commit
+  `fcb001d`), byte for byte: `packages/core/profile.json`, `packages/desktop/sandbox/include/twidget/{sdk_policy,json}.h`
+  and `packages/conformance/` (`auto/46`–`48`, `manifest.json`, `catalogue.json`, `catalogue.md`, `channel.json`,
+  `CLIENTS.md`). With them every file Telegram-iOS 13.5 vendors under `third-party/widget-sandbox` equals this branch's.
+- Why: the iOS runtime's profile tables, `VersionTests`, `PaintPolicyTests` and the conformance runs read these files
+  from this submodule, and Telegram-iOS 13.5's runtime is written against them.
+- Not taken from that branch: the JS core, the desktop and iOS glue, the rebuilt bundles and its QuickJS pin
+  (`fbc91d8`), as in Telegram-iOS 13.5. The branch regenerated `packages/core/src/shared/profile-tables.ts` and
+  `docs/profile-v1.md` from this `profile.json`, so `profile-build.ts --check` (the core's `profile.test.ts`) will call
+  ours stale until the release tag that carries the page is merged (not run for this commit: the clone has no installed dependencies).
+- Upstream: yes, on the `bot-profile` branch; re-merge at the tag.
+
 ### Not yet done
-- Nothing pending against Telegram's v0.6.5. Telegram's untagged commits after it are not taken (releases only).
+- The rest of Telegram's `bot-profile` branch (above). Other untagged commits after v0.6.5 are not taken (releases only).
