@@ -3,7 +3,7 @@ import QuartzCore
 import WidgetSandboxProtocol
 @testable import WidgetSandbox
 
-final class Widget3DChannelTests: XCTestCase {
+final class Widget3DChannelTests: QuickJSTestCase {
     final class FakeSurface: Widget3DSurface {
         var onDiag: ((String, String) -> Void)?
         let lock = NSLock()
@@ -92,12 +92,17 @@ final class Widget3DChannelTests: XCTestCase {
         }
     }
 
-    private func host(_ html: String, backend: FakeBackend = FakeBackend(), pools: Bool = false, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall) -> (WidgetHost, SurfaceRenderer, Widget3DChannel) {
+    private func host(_ html: String, backend: FakeBackend = FakeBackend(), pools: Bool = false, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall, engine: QuickJSBackend = .native) -> (WidgetHost, SurfaceRenderer, Widget3DChannel) {
         let renderer = SurfaceRenderer()
         let channel = Widget3DChannel(backend: backend, maxBytesPerCall: maxBytesPerCall)
         var options = WidgetHost.Options()
         options.sideChannels = [{ channel }]
         options.pools = pools
+        // The channel is written against quickjs-ng itself: it exists on the native engine only, whatever the default is.
+        options.engine = engine
+        let pooledBackend = EnginePool.shared.backend
+        if pools { EnginePool.shared.backend = engine }
+        defer { if pools { EnginePool.shared.backend = pooledBackend } }
         let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
         return (host, renderer, channel)
     }
@@ -196,7 +201,7 @@ final class Widget3DChannelTests: XCTestCase {
         XCTAssertEqual(surface?.lock.withLock { surface?.stopped }, "destroyed")
         XCTAssertNil(renderer.surfaceLayer)
         XCTAssertNil(renderer.surfaceLayout)
-        let js = QuickJSContext(memoryLimitBytes: 8 << 20)
+        let js = QuickJSContext(memoryLimitBytes: 8 << 20, backend: .native)
         channel.install(in: js)
         XCTAssertEqual((try? js.evaluate("typeof gl3d + typeof __tw3d", filename: "t.js"))?.string, "undefinedundefined")
         channel.connect(renderer)
@@ -236,7 +241,7 @@ final class Widget3DChannelTests: XCTestCase {
     func testCallsBeforeConnectWorkAndLayersComeAfterConnect() {
         let backend = FakeBackend()
         let channel = Widget3DChannel(backend: backend)
-        let js = QuickJSContext(memoryLimitBytes: 8 << 20)
+        let js = QuickJSContext(memoryLimitBytes: 8 << 20, backend: .native)
         channel.install(in: js)
         XCTAssertEqual((try? js.evaluate("String(gl3d.bind(3)) + gl3d.call('size', 3) + typeof __tw3d", filename: "t.js"))?.string, "1100,50,2undefined")
         XCTAssertEqual(channel.surfaceCount, 1)
@@ -267,11 +272,23 @@ final class Widget3DChannelTests: XCTestCase {
         XCTAssertEqual(channel.maxBytesPerCall, Widget3DChannel.defaultMaxBytesPerCall)
     }
 
+    /// On the boxed engine no engine pointer leaves the box, so the channel installs nothing and says so.
+    func testTheBoxedEngineGetsNoChannel() throws {
+        try requireBoxedQuickJS()
+        let backend = FakeBackend()
+        let (host, _, _) = self.host("<p id=o>x</p><script>document.getElementById('o').textContent = typeof gl3d + typeof __tw3d;</script>", backend: backend, engine: .boxed)
+        wait { host.diagnostics.rendered }
+        XCTAssertNil(host.diagnostics.dead)
+        XCTAssertEqual(host.diagnostics.diags["3d"]?.details.first, "not available on the boxed engine")
+        XCTAssertTrue(backend.made.isEmpty)
+        host.destroy()
+    }
+
     func testUnavailableBackendInstallsNothing() {
         let backend = FakeBackend()
         backend.isAvailable = false
         let channel = Widget3DChannel(backend: backend)
-        let js = QuickJSContext(memoryLimitBytes: 8 << 20)
+        let js = QuickJSContext(memoryLimitBytes: 8 << 20, backend: .native)
         channel.install(in: js)
         XCTAssertEqual((try? js.evaluate("typeof gl3d + typeof __tw3d", filename: "t.js"))?.string, "undefinedundefined")
     }

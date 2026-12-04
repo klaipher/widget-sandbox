@@ -52,6 +52,8 @@ public struct SandboxConfig {
     public var locale = SdkPolicy.defaultLocale
     /// What the client draws over the widget at boot (docs/sdk-v1.md §2.17); later changes go through `contentSafeArea(_:)`.
     public var contentSafeArea = WidgetContentSafeArea()
+    /// The device's edges over the widget at boot (docs/sdk-v1.md §2.17), 0 in a bubble whatever is passed; later changes go through `safeArea(_:)`.
+    public var safeArea = WidgetSafeArea()
     /// The client's Web Storage preload (docs/sdk-v1.md §2.8); over the quota it is dropped whole at boot (`storage-rejected`).
     public var storage = WidgetStorage()
     /// The bot's `chatData` and `publicData` at start (docs/sdk-v1.md §2.13), checked at boot (`SdkPolicy.checkWidgetData`):
@@ -155,6 +157,8 @@ public extension SandboxEngineDelegate {
 
 public final class SandboxEngine {
     /// Everything below runs on this thread (see JSThread for why not a DispatchQueue).
+    private var decodingRemoteCallback = false
+    private let remoteCallbacks = RemoteCallbackBudget()
     public let queue = JSThread(name: "widget.sandbox")
     private let delegateLock = NSLock()
     private weak var _delegate: SandboxEngineDelegate?
@@ -186,7 +190,7 @@ public final class SandboxEngine {
     private var pendingDeath: String?
 
     /// Set by a host whose engines run in another process: `make` builds client-mode engines through it.
-    public static var remoteChannelFactory: ((Set<String>) -> SandboxRemoteChannel)?
+    public static var remoteChannelFactory: ((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)?
 
     /// Side channels get the engine's QuickJS context, which a remote engine does not have; they only work in builds
     /// that install them (`Widget3DChannel`), and only such hosts keep their engine in process.
@@ -239,6 +243,10 @@ public final class SandboxEngine {
     /// Slice given to the running task in ms (for the kill message); the boot task gets cpuLimitMs.
     private var currentSliceMs = 0.0
     private var currentKind = "boot"
+    /// Where the running task's JS must stop in all, whatever its inline scripts' own slices (thread CPU and uptime, s).
+    private var taskCpuEnd = Double.infinity
+    private var taskWallEnd = Double.infinity
+    private var jobsScheduled = false
     /// JS time of the current task that is ours, not the widget's (evaluating the sandbox bundle), ms.
     private var excludeMs = 0.0
     private var taskQueryMs = 0.0
@@ -284,9 +292,10 @@ public final class SandboxEngine {
     /// tiny pairs): a longer commit cannot be within it (`MAX_STORAGE_COMMIT_CHARS` in worker.ts).
     static let maxStorageCommitChars = 2 * 12 * SdkPolicy.storageQuotaBytes + 64
 
-    public init(html: String, config: SandboxConfig, resources: SandboxResources = .shared) {
+    public init(html: String, config: SandboxConfig, resources: SandboxResources = .shared, backend: QuickJSBackend = .default) {
         self.html = html
         self.config = config
+        self.backend = backend
         self.runtimeFeatures = config.features
         self.resources = resources
         self.remote = nil
@@ -301,8 +310,10 @@ public final class SandboxEngine {
     /// off the critical path of a bubble that scrolls into view).
     /// An engine for a widget that comes later (`start(html:config:)`), e.g. a pooled one. `features` decides
     /// which optional host functions its runtime gets when it is created; a later config cannot add them.
-    public init(resources: SandboxResources = .shared, features: Set<String> = []) {
+    /// `backend` decides which build of QuickJS its runtime is (`QuickJSBackend`), for the engine's whole life.
+    public init(resources: SandboxResources = .shared, features: Set<String> = [], backend: QuickJSBackend = .default) {
         self.resources = resources
+        self.backend = backend
         self.runtimeFeatures = features
         self.remote = nil
         config = SandboxConfig(innerWidth: 400, innerHeight: 300, devicePixelRatio: 2, theme: "light")
@@ -312,8 +323,9 @@ public final class SandboxEngine {
     }
 
     /// A client-mode engine: no runtime here, the widget runs behind `remote` (RemoteEngine.swift).
-    public init(remote: SandboxRemoteChannel, features: Set<String> = []) {
+    public init(remote: SandboxRemoteChannel, features: Set<String> = [], backend: QuickJSBackend = .default) {
         self.resources = .shared
+        self.backend = backend
         self.runtimeFeatures = features
         self.remote = remote
         config = SandboxConfig(innerWidth: 400, innerHeight: 300, devicePixelRatio: 2, theme: "light")
@@ -326,16 +338,16 @@ public final class SandboxEngine {
     }
 
     /// The engine a host or pool should use: a client-mode one when the host set `remoteChannelFactory`.
-    public static func make(resources: SandboxResources = .shared, features: Set<String> = []) -> SandboxEngine {
+    public static func make(resources: SandboxResources = .shared, features: Set<String> = [], backend: QuickJSBackend = .default) -> SandboxEngine {
         if let factory = remoteChannelFactory {
-            return SandboxEngine(remote: factory(features), features: features)
+            return SandboxEngine(remote: factory(features, backend), features: features, backend: backend)
         }
         #if DEBUG
         if ProcessInfo.processInfo.environment["TW_ENGINE_LOOPBACK"] == "1" {
-            return SandboxEngine(remote: SandboxLoopbackChannel(features: features, resources: resources), features: features)
+            return SandboxEngine(remote: SandboxLoopbackChannel(features: features, resources: resources, backend: backend), features: features, backend: backend)
         }
         #endif
-        return SandboxEngine(resources: resources, features: features)
+        return SandboxEngine(resources: resources, features: features, backend: backend)
     }
 
     deinit {
@@ -383,6 +395,8 @@ public final class SandboxEngine {
 
     /// The optional host functions this engine's runtime was built with (fixed at init).
     public let runtimeFeatures: Set<String>
+    /// The engine this runtime is: native QuickJS, boxed QuickJS (docs/decisions.md, "QuickJS in a wasm2c box"), or Nova.
+    public let backend: QuickJSBackend
 
     /// Canvas word payloads (`__hostCanvas`) for the next ops batch, by key.
     private var stagedCanvas: [Int: WidgetCanvasBatch] = [:]
@@ -451,7 +465,12 @@ public final class SandboxEngine {
     /// The runtime, the two host functions and the sandbox bundle (ours, so its time is excluded from the widget's quota).
     private func createRuntime() {
         if js != nil { return }
-        js = QuickJSContext(memoryLimitBytes: config.memoryLimitBytes, maxStackBytes: JSThread.jsStackLimit)
+        js = QuickJSContext(memoryLimitBytes: config.memoryLimitBytes, maxStackBytes: JSThread.jsStackLimit, backend: backend)
+        // Fail closed: a boxed engine this build cannot provide never becomes a native one.
+        if let reason = js.unavailableReason {
+            if !dead && !prewarmFailed { kill("Engine fault: \(reason)") }
+            return
+        }
         js.registerFunction("__host") { [unowned self] args in self.hostCall(kind: args.first ?? "", arg: args.count > 1 ? args[1] : "") }
         if runtimeFeatures.contains("binaryOps") {
             js.registerOpsFunction("__hostOps") { [unowned self] words, strings in
@@ -485,7 +504,7 @@ public final class SandboxEngine {
         let t0 = CACurrentMediaTime()
         // Generous one-off budget for our own bundle; its time is ours, not the widget's.
         js.deadline = ProcessInfo.processInfo.systemUptime + max(config.cpuLimitMs, 5000) / 1000
-        let how = evalBundle(resources.sandboxBundle, bytecode: resources.sandboxBytecode, filename: "sandbox-bundle.js")
+        let how = evalBundle(resources.sandboxBundle, bytecode: backend.runsBytecode ? resources.sandboxBytecode : nil, filename: "sandbox-bundle.js")
         js.deadline = .infinity
         js.cpuDeadline = .infinity
         // Fail closed: a runtime whose shim did not load completely (its network
@@ -515,6 +534,8 @@ public final class SandboxEngine {
         if let bundleEval {
             delegate?.engine(self, diag: "boot", detail: String(format: "sandbox bundle eval %.0f ms (%@%@)", bundleEval.ms, bundleEval.how, wasPrewarmed ? ", prewarmed" : ""))
         }
+        // Only a host that opted in hears about it: which box runs this widget.
+        if backend != .native { delegate?.engine(self, diag: "engine", detail: js.engineDescription) }
         task("boot", sliceMs: config.cpuLimitMs) {
             var bootConfig: [String: Any] = [
                 "memoryLimitBytes": self.config.memoryLimitBytes, "cpuLimitMs": self.config.cpuLimitMs,
@@ -527,6 +548,8 @@ public final class SandboxEngine {
                 "themeParams": SdkPolicy.checkThemeParams(self.config.themeParams),
                 "locale": SdkPolicy.checkLocale(self.config.locale) ?? SdkPolicy.defaultLocale,
                 "contentSafeArea": self.config.contentSafeArea.json,
+                "deviceSafeArea": self.config.safeArea.json,
+                "surface": self.config.context.surface.rawValue,
                 "profile": SdkPolicy.profileVersion,
                 // A preview has no message yet: no storage of its own (it lives in the sandbox for this run only).
                 "storage": self.config.context.preview ? [String: Any]() : self.preload(),
@@ -563,7 +586,7 @@ public final class SandboxEngine {
     /// The bot's data, the server's flags and where the widget is, checked for the shim's boot (docs/sdk-v1.md §3.1):
     /// JSON null for none; a forwarded copy gets no `chatData` and no `chatType` (the bot learns nothing about where its
     /// widget was forwarded), and no `viewer` unless it may request; a preview gets its data but no flags, chat type or
-    /// viewer.
+    /// viewer; a profile page has no chat, so no `chatType`.
     private func widgetContext() -> [String: Any] {
         let context = config.context.effective
         var out = dataFields(SdkPolicy.checkWidgetData(config.data, copy: context.isCopy))
@@ -572,7 +595,8 @@ public final class SandboxEngine {
         out["isPreview"] = context.preview
         // Whatever the widget knows can reach the bot in a request: no copy tells where it was forwarded, and the
         // widget knows its viewer only where it may send requests (canQuery, never in a preview), as the network marker.
-        let noChatType = context.preview || context.isCopy
+        // A profile page is in no chat.
+        let noChatType = context.preview || context.isCopy || context.surface == .profile
         let noViewer = context.preview || !context.canQuery
         out["chatType"] = Self.orNull(noChatType ? nil : SdkPolicy.checkChatType(context.chatType)?.rawValue)
         out["viewer"] = noViewer ? NSNull() : checkedViewer(context.viewer)
@@ -687,6 +711,17 @@ public final class SandboxEngine {
             }
             guard self.started else { self.config.contentSafeArea = area; return }
             self.enqueueNow("safeArea", Self.json(area.json))
+        }
+    }
+
+    /// The device's edges over the widget changed (docs/sdk-v1.md §2.17): `TelegramWidget.safeAreaInset` and
+    /// `safeAreaChanged` in one task; the shim checks the values against the place (0 in a bubble). Before `start` it
+    /// only replaces `config.safeArea`.
+    public func safeArea(_ area: WidgetSafeArea) {
+        queue.async {
+            if self.dead { return }
+            guard self.started else { self.config.safeArea = area; return }
+            self.enqueueNow("deviceSafeArea", Self.json(area.json))
         }
     }
 
@@ -805,10 +840,11 @@ public final class SandboxEngine {
         }
         let now = Self.nowMs()
         // A deferrable task waits for both windows (the JS quota and the main thread's); the slice is the JS quota's.
-        let js = budget.decide(kind, now: now)
-        let main = mainBudget.decide(kind, now: now)
+        let quotaKind = kind == Self.jobsKind ? "timer" : kind
+        let js = budget.decide(quotaKind, now: now)
+        let main = mainBudget.decide(quotaKind, now: now)
         if case .run(let sliceMs) = js, case .run = main {
-            task(kind, sliceMs: sliceMs) { self.callTw(kind, arg) }
+            task(kind, sliceMs: sliceMs) { if kind != Self.jobsKind { self.callTw(kind, arg) } }
             return true
         }
         if budget.shouldKill(now) {
@@ -840,6 +876,7 @@ public final class SandboxEngine {
     private func defer_(_ kind: String, _ arg: String) {
         if kind == "frame", let i = deferred.firstIndex(where: { $0.kind == "frame" }) { deferred[i].arg = arg; return }
         if kind == "timer", deferred.contains(where: { $0.kind == "timer" && $0.arg == arg }) { return } // intervals do not accumulate missed ticks
+        if kind == Self.jobsKind, deferred.contains(where: { $0.kind == Self.jobsKind }) { return }
         deferred.append(Deferred(kind: kind, arg: arg))
     }
 
@@ -989,7 +1026,8 @@ public final class SandboxEngine {
             return
         }
         if case .setResizeAnchor(let edge) = checked {
-            delegate?.engine(self, resizeAnchor: edge)
+            // A profile page never moves when its height changes: the call is checked and goes nowhere.
+            if config.context.surface.keepsResizeAnchor { delegate?.engine(self, resizeAnchor: edge) }
             return
         }
         if case .watchPublicData(let on) = checked {
@@ -1173,6 +1211,7 @@ public final class SandboxEngine {
         let (answer, binary) = delegate.engine(self, query: json)
         let dt = CACurrentMediaTime() - t0
         js.deadline += dt // time spent waiting is not widget CPU time
+        taskWallEnd += dt
         stats.queries += 1
         stats.queryMs += dt * 1000
         taskQueryMs += dt * 1000
@@ -1210,8 +1249,12 @@ public final class SandboxEngine {
 
     private func handleError(_ error: Error, where location: String) {
         let text = (error as? QuickJSError)?.description ?? String(describing: error)
+        if case .engineFault(let reason)? = error as? QuickJSError { return kill("Engine fault: \(reason) (\(location))") }
         if js?.interrupted == true, let hit = queryLimitHit {
             return kill("\(CpuBudget.queryLimitReason(hit, kind: currentKind)) (\(location))")
+        }
+        if js?.interrupted == true, QuickJSContext.threadCPUTime() >= taskCpuEnd || ProcessInfo.processInfo.systemUptime >= taskWallEnd {
+            return kill("CPU limit exceeded: more than \(Int(max(Self.taskCpuLimitMs, currentSliceMs))) ms of scripts in one task (\(location))")
         }
         if js?.interrupted == true {
             return kill("CPU limit exceeded: more than \(Int(currentSliceMs)) ms of continuous execution (\(location))")
@@ -1245,7 +1288,8 @@ public final class SandboxEngine {
     }
 
     /// One of our own bundles: the precompiled `.qbc` when shipped and matching the source,
-    /// else the source. Returns "bytecode" or "source" for the diag.
+    /// else the code compiled once for the process (Nova), else the source. Returns "bytecode", "compiled once" or
+    /// "source" for the diag.
     private func evalBundle(_ source: String, bytecode: Data?, filename: String) -> String {
         // Bundles of another release are refused before anything runs, as a stale `.qbc` is (BundleStamp.swift).
         // A prewarm that fails is retried by start(), which reports it.
@@ -1262,12 +1306,11 @@ public final class SandboxEngine {
             }
         }
         do {
-            try js.evaluate(source, filename: filename)
+            return try js.evaluateBundle(source, filename: filename) ? "compiled once" : "source"
         } catch {
             handleError(error, where: filename)
             return "failed"
         }
-        return "source"
     }
 
     private func evalScript(_ code: String, filename: String, asModule: Bool = false) {
@@ -1295,15 +1338,21 @@ public final class SandboxEngine {
     }
 
     /// The slice is measured in the JS thread's CPU time, so a busy machine does not
-    /// kill widgets; wall-clock time is only a backstop for a thread that never runs.
+    /// kill widgets; wall-clock time is only a backstop for a thread that never runs. Each inline script gets a slice
+    /// of its own, all of them within the task's `taskCpuLimitMs` / `taskWallLimitMs`: a task of many scripts cannot
+    /// hold the engine's thread past the service watchdog.
     private func resetDeadline() {
         js.interrupted = false
-        js.cpuDeadline = QuickJSContext.threadCPUTime() + currentSliceMs / 1000
-        js.deadline = ProcessInfo.processInfo.systemUptime + max(currentSliceMs * Self.wallBackstopFactor, Self.wallBackstopMinMs) / 1000
+        js.cpuDeadline = min(QuickJSContext.threadCPUTime() + currentSliceMs / 1000, taskCpuEnd)
+        js.deadline = min(ProcessInfo.processInfo.systemUptime + max(currentSliceMs * Self.wallBackstopFactor, Self.wallBackstopMinMs) / 1000, taskWallEnd)
     }
 
     static let wallBackstopFactor = 10.0
     static let wallBackstopMinMs = 5000.0
+    static let taskCpuLimitMs = 2000.0
+    static let taskWallLimitMs = 5000.0
+    /// The task that goes on with promise jobs one task left pending (`settle` runs a bounded number per task).
+    static let jobsKind = "jobs"
 
     /// One task of `kind` with `sliceMs` of continuous execution; its JS time is recorded against the quota.
     private func task(_ kind: String, sliceMs: Double, _ body: () -> Void) {
@@ -1318,10 +1367,13 @@ public final class SandboxEngine {
         taskOpsCostMs = 0
         queryLimitHit = nil
         let c0 = QuickJSContext.threadCPUTime()
+        taskCpuEnd = c0 + max(Self.taskCpuLimitMs, sliceMs) / 1000
+        taskWallEnd = ProcessInfo.processInfo.systemUptime + max(Self.taskWallLimitMs, sliceMs * Self.wallBackstopFactor) / 1000
         resetDeadline()
         body()
         if !dead { settle() }
         if !dead { pumpScripts() }
+        if !dead, js.hasPendingJob { scheduleJobs() }
         // Past the limit but done before the interrupt landed (a loop that ended on the error answers): stopped all the same.
         if !dead, let hit = queryLimitHit { kill(CpuBudget.queryLimitReason(hit, kind: kind)) }
         stats.tasks += 1
@@ -1337,6 +1389,16 @@ public final class SandboxEngine {
             stats.memoryBytes = js.memoryUsed
         }
         postStats(force: false)
+    }
+
+    private func scheduleJobs() {
+        guard !jobsScheduled else { return }
+        jobsScheduled = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.jobsScheduled = false
+            if !self.dead { self.enqueueNow(Self.jobsKind, "") }
+        }
     }
 
     /// The validator's CPU time for this widget's messages (TrustedValidator's CPU sink, ms of its thread's clock):
@@ -1458,21 +1520,49 @@ public final class SandboxEngine {
 // MARK: - Client mode (RemoteEngine.swift)
 
 extension SandboxEngine {
+    public static func preservingRemoteCallback(_ block: @escaping () -> Void) -> () -> Void {
+        return RemoteCallbackBudget.preserving(block)
+    }
+
     static let remoteGrantWindowMs = 2000.0
     static let remoteTextLimit = 4000
     static let remoteMessageLimit = 1 << 20
     static let remoteOpsLimit = 32 << 20
     static let remoteLevels: Set<String> = ["log", "info", "warn", "error", "debug"]
 
-    private func clientDeliver(_ block: @escaping (SandboxEngineDelegate) -> Void) {
-        queue.async {
+    private func admitCallback(_ bytes: Int) -> Bool {
+        let admission = remoteCallbacks.take(bytes)
+        if admission.firstFailure {
+            queue.async { self.remoteKill("the widget engine callback budget was exceeded", tellRemote: true) }
+        }
+        return admission.allowed
+    }
+
+    fileprivate func clientDecode(bytes: Int, _ decode: @escaping () -> Void) {
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(bytes)) {
+            guard !self.dead else { return }
+            self.decodingRemoteCallback = true
+            defer { self.decodingRemoteCallback = false }
+            decode()
+        }
+    }
+
+    private func clientEnqueue(bytes: Int = 256, _ block: @escaping () -> Void) {
+        if queue.isCurrent, decodingRemoteCallback { return block() }
+        guard admitCallback(bytes) else { return }
+        let lease = RemoteCallbackBudget.Lease(remoteCallbacks, bytes: bytes)
+        queue.async { lease.perform(block) }
+    }
+
+    private func clientDeliver(bytes: Int = 256, _ block: @escaping (SandboxEngineDelegate) -> Void) {
+        clientEnqueue(bytes: bytes) {
             guard !self.dead, let delegate = self.delegate else { return }
             block(delegate)
         }
     }
 
-    private func clientViolation(_ detail: String) {
-        queue.async {
+    private func clientViolation(_ detail: String, bytes: Int = 256) {
+        clientEnqueue(bytes: max(bytes, RemoteCallbackBudget.cost(detail.utf8.count))) {
             guard !self.dead, self.rejectedBridgeReported < 20 else { return }
             self.rejectedBridgeReported += 1
             self.delegate?.engine(self, diag: "protocol-violation", detail: detail)
@@ -1484,7 +1574,7 @@ extension SandboxEngine {
     private func remoteKill(_ reason: String, tellRemote: Bool) {
         if dead { return }
         dead = true
-        let reason = String(reason.prefix(Self.remoteTextLimit))
+        let reason = WidgetDiagnostics.boundedText(reason, bytes: Self.remoteTextLimit)
         guard let delegate else {
             pendingDeath = reason
             if tellRemote { remote?.stop(reason: reason) }
@@ -1537,7 +1627,7 @@ extension SandboxEngine {
     }
 
     func clientTaskStarted() {
-        queue.async {
+        clientEnqueue {
             guard !self.dead else { return }
             self.remoteTaskOpen = true
             self.delegate?.engineTaskStarted(self)
@@ -1545,7 +1635,7 @@ extension SandboxEngine {
     }
 
     func clientTaskCompleted() {
-        queue.async {
+        clientEnqueue {
             guard self.remoteTaskOpen else { return }
             self.remoteTaskOpen = false
             self.delegate?.engineTaskCompleted(self)
@@ -1553,63 +1643,70 @@ extension SandboxEngine {
     }
 
     func clientOps(_ json: String, canvas: [Int: WidgetCanvasBatch]) {
-        guard json.utf8.count <= Self.remoteOpsLimit else { return clientViolation("an ops batch over \(Self.remoteOpsLimit >> 20) MB") }
-        clientDeliver { $0.engine(self, ops: json, canvas: canvas) }
+        guard json.utf8.count <= Self.remoteOpsLimit else { return clientViolation("an ops batch over \(Self.remoteOpsLimit >> 20) MB", bytes: RemoteCallbackBudget.cost(json.utf8.count)) }
+        clientDeliver(bytes: RemoteCallbackBudget.cost(json.utf8.count, RemoteCallbackBudget.canvasCost(canvas))) { $0.engine(self, ops: json, canvas: canvas) }
     }
 
     func clientBinaryOps(_ payload: BinaryOpsPayload, canvas: [Int: WidgetCanvasBatch]) {
-        clientDeliver { $0.engine(self, binaryOps: payload, canvas: canvas) }
+        clientDeliver(bytes: RemoteCallbackBudget.cost(payload.words.count * 4, payload.strings.count, RemoteCallbackBudget.canvasCost(canvas))) { $0.engine(self, binaryOps: payload, canvas: canvas) }
     }
 
     func clientQuery(_ json: String) -> (json: String, binary: Data?) {
+        let bytes = RemoteCallbackBudget.cost(json.utf8.count)
+        guard admitCallback(bytes) else { return ("{\"error\":\"overload\"}", nil) }
+        let lease = RemoteCallbackBudget.Lease(remoteCallbacks, bytes: bytes)
         guard json.utf8.count <= Self.remoteMessageLimit else { return ("{\"error\":\"invalid query\"}", nil) }
         return queue.sync { () -> (json: String, binary: Data?) in
             guard !self.dead, let delegate = self.delegate else { return ("{\"error\":\"dead\"}", nil) }
-            return delegate.engine(self, query: json)
+            return lease.perform { delegate.engine(self, query: json) }
         }
     }
 
     func clientListen(_ json: String) {
-        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("listen over 1 MB") }
-        clientDeliver { $0.engine(self, listen: json) }
+        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("listen over 1 MB", bytes: RemoteCallbackBudget.cost(json.utf8.count)) }
+        clientDeliver(bytes: RemoteCallbackBudget.cost(json.utf8.count)) { $0.engine(self, listen: json) }
     }
 
     func clientPreventDefault(_ json: String) {
-        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("preventDefault over 1 MB") }
-        clientDeliver { $0.engine(self, preventDefault: json) }
+        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("preventDefault over 1 MB", bytes: RemoteCallbackBudget.cost(json.utf8.count)) }
+        clientDeliver(bytes: RemoteCallbackBudget.cost(json.utf8.count)) { $0.engine(self, preventDefault: json) }
     }
 
     func clientAnim(_ json: String) {
-        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("anim over 1 MB") }
-        clientDeliver { $0.engine(self, anim: json) }
+        guard json.utf8.count <= Self.remoteMessageLimit else { return clientViolation("anim over 1 MB", bytes: RemoteCallbackBudget.cost(json.utf8.count)) }
+        clientDeliver(bytes: RemoteCallbackBudget.cost(json.utf8.count)) { $0.engine(self, anim: json) }
     }
 
     func clientRequestsFrame() {
-        queue.async {
+        clientEnqueue {
             guard !self.dead, self.visible else { return }
             self.delegate?.engineRequestsFrame(self)
         }
     }
 
     func clientLog(level: String, text: String) {
-        let level = Self.remoteLevels.contains(level) ? level : "log"
-        let text = String(text.prefix(Self.remoteTextLimit))
-        clientDeliver { $0.engine(self, log: level, text: text) }
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(level.utf8.count, text.utf8.count)) {
+            guard !self.dead, let delegate = self.delegate else { return }
+            let level = Self.remoteLevels.contains(level) ? level : "log"
+            delegate.engine(self, log: level, text: WidgetDiagnostics.boundedText(text, bytes: Self.remoteTextLimit))
+        }
     }
 
     func clientDiag(kind: String, detail: String) {
-        let kind = String(kind.prefix(64)), detail = String(detail.prefix(Self.remoteTextLimit))
-        clientDeliver { $0.engine(self, diag: kind, detail: detail) }
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(kind.utf8.count, detail.utf8.count)) {
+            guard !self.dead else { return }
+            self.delegate?.engine(self, diag: WidgetDiagnostics.boundedText(kind, bytes: 64), detail: WidgetDiagnostics.boundedText(detail, bytes: Self.remoteTextLimit))
+        }
     }
 
     func clientBridge(method: String, argsJson: String) {
-        queue.async {
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(method.utf8.count, argsJson.utf8.count)) {
             guard !self.dead else { return }
             guard method.utf8.count <= 64, argsJson.utf8.count <= Self.remoteMessageLimit, let args = Self.parse(argsJson) as? [Any],
                   let checked = SdkPolicy.checkBridgeCall(method, args), let action = WidgetAction(checked) else {
                 if self.rejectedBridgeReported < 20 {
                     self.rejectedBridgeReported += 1
-                    self.delegate?.engine(self, diag: "bridge-rejected", detail: "\(method.prefix(64)): rejected by the host (unknown method or malformed arguments)")
+                    self.delegate?.engine(self, diag: "bridge-rejected", detail: "\(WidgetDiagnostics.boundedText(method, bytes: 64)): rejected by the host (unknown method or malformed arguments)")
                 }
                 return
             }
@@ -1624,7 +1721,7 @@ extension SandboxEngine {
     }
 
     func clientCopyText(_ text: String) {
-        queue.async {
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(text.utf8.count)) {
             guard !self.dead, !self.config.context.preview else { return }
             guard case .copyText(let checked)? = SdkPolicy.checkBridgeCall("copyText", [text]) else {
                 if self.rejectedBridgeReported < 20 {
@@ -1643,12 +1740,12 @@ extension SandboxEngine {
         case wallet(WalletCall)
     }
 
-    fileprivate func clientRequest(id: Int, request: ClientRequest?) {
-        queue.async {
+    fileprivate func clientRequest(id: Int, bytes: Int, request: @escaping () -> ClientRequest?) {
+        clientEnqueue(bytes: bytes) {
             guard !self.dead, let remote = self.remote else { return }
             let refuse = { (failure: WidgetRequestFailure) in remote.answer(request: id, outcome: .failure(failure)) }
             let context = self.config.context.effective
-            guard let request, !context.preview, context.canQuery, !self.requests.busy else { return refuse(.notAllowed) }
+            guard let request = request(), !context.preview, context.canQuery, !self.requests.busy else { return refuse(.notAllowed) }
             let now = Self.nowMs()
             let pressed = self.config.policy == .compat || self.liveGrants()
             let verdict: SdkPolicy.RequestVerdict
@@ -1686,7 +1783,7 @@ extension SandboxEngine {
     }
 
     func clientStorage(_ json: String) {
-        queue.async {
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(json.utf8.count)) {
             guard !self.dead, !self.config.context.preview else { return }
             guard json.utf16.count <= Self.maxStorageCommitChars, let commit = SdkPolicy.checkStorageCommit(Self.parse(json)), !commit.isEmpty else {
                 if self.rejectedStorageReported < 20 {
@@ -1700,12 +1797,21 @@ extension SandboxEngine {
     }
 
     func clientResizeAnchor(_ edge: String) {
-        guard let anchor = WidgetResizeAnchor(rawValue: edge) else { return clientViolation("resize anchor \(edge.prefix(16))") }
-        clientDeliver { $0.engine(self, resizeAnchor: anchor) }
+        clientEnqueue(bytes: RemoteCallbackBudget.cost(edge.utf8.count)) {
+            guard !self.dead else { return }
+            guard let anchor = WidgetResizeAnchor(rawValue: edge) else {
+                if self.rejectedBridgeReported < 20 {
+                    self.rejectedBridgeReported += 1
+                    self.delegate?.engine(self, diag: "protocol-violation", detail: "invalid resize anchor")
+                }
+                return
+            }
+            self.delegate?.engine(self, resizeAnchor: anchor)
+        }
     }
 
     func clientWatchesPublicData(_ on: Bool) {
-        queue.async {
+        clientEnqueue {
             guard !self.dead, !self.config.context.preview else { return }
             self.delegate?.engine(self, watchesPublicData: on)
         }
@@ -1713,8 +1819,8 @@ extension SandboxEngine {
 
     func clientLoaded() { clientDeliver { $0.engineLoaded(self) } }
     func clientStats(_ stats: SandboxStats) { clientDeliver { $0.engine(self, stats: stats) } }
-    func clientDied(_ reason: String) { queue.async { self.remoteKill(reason, tellRemote: false) } }
-    func clientDisconnected() { queue.async { self.remoteKill("the widget engine process ended", tellRemote: false) } }
+    func clientDied(_ reason: String) { clientEnqueue(bytes: RemoteCallbackBudget.cost(reason.utf8.count)) { self.remoteKill(reason, tellRemote: false) } }
+    func clientDisconnected() { clientEnqueue { self.remoteKill("the widget engine process ended", tellRemote: false) } }
 }
 
 /// The client engine's ear on its channel; holds the engine weakly so the channel never keeps it alive.
@@ -1723,6 +1829,10 @@ public final class SandboxRemoteClient: SandboxRemoteSink {
 
     init(_ engine: SandboxEngine) {
         self.engine = engine
+    }
+
+    public func remoteDecode(bytes: Int, _ decode: @escaping () -> Void) {
+        engine?.clientDecode(bytes: bytes, decode)
     }
 
     public func remoteTaskStarted() { engine?.clientTaskStarted() }
@@ -1739,12 +1849,15 @@ public final class SandboxRemoteClient: SandboxRemoteSink {
     public func remoteBridge(method: String, argsJson: String) { engine?.clientBridge(method: method, argsJson: argsJson) }
     public func remoteCopyText(_ text: String) { engine?.clientCopyText(text) }
     public func remoteRequest(id: Int, data: String, wallet: Bool) {
-        let request = SdkPolicy.checkRequestData(data).map { SandboxEngine.ClientRequest.bot(WidgetRequest(data: $0, wallet: wallet)) }
-        engine?.clientRequest(id: id, request: request)
+        engine?.clientRequest(id: id, bytes: RemoteCallbackBudget.cost(data.utf8.count)) {
+            SdkPolicy.checkRequestData(data).map { SandboxEngine.ClientRequest.bot(WidgetRequest(data: $0, wallet: wallet)) }
+        }
     }
 
     public func remoteWallet(id: Int, payload: Data) {
-        engine?.clientRequest(id: id, request: SandboxRemoteCoding.decodeWallet(payload).map(SandboxEngine.ClientRequest.wallet))
+        engine?.clientRequest(id: id, bytes: RemoteCallbackBudget.cost(payload.count)) {
+            SandboxRemoteCoding.decodeWallet(payload).map(SandboxEngine.ClientRequest.wallet)
+        }
     }
     public func remoteStorage(_ commitJson: String) { engine?.clientStorage(commitJson) }
     public func remoteResizeAnchor(_ edge: String) { engine?.clientResizeAnchor(edge) }
@@ -1802,7 +1915,8 @@ public final class SandboxResources {
     public let sandboxBundle: String
     public let rendererBundle: String
     public let validatorBundle: String
-    /// Precompiled bytecode of the bundles (`.qbc` next to the `.js`, built together; nil when not shipped).
+    /// Precompiled bytecode of the bundles (`.qbc`, built with the `.js`): next to them in `bundle`, else the copy
+    /// WidgetSandboxQuickJS registers; nil without QuickJS.
     public let sandboxBytecode: Data?
     public let validatorBytecode: Data?
     /// Why this glue refuses these bundles (the first bundle whose stamp is not this glue's protocol, profile and
@@ -1810,19 +1924,49 @@ public final class SandboxResources {
     /// does not build.
     public let refusal: String?
 
-    /// `bundle` defaults to the package's resource bundle.
-    public convenience init(bundle: Bundle? = nil) {
-        let bundle = bundle ?? Bundle.module
-        func read(_ name: String, _ ext: String, _ sub: String) -> String {
-            guard let url = bundle.url(forResource: name, withExtension: ext, subdirectory: sub), let s = try? String(contentsOf: url, encoding: .utf8) else {
-                fatalError("WidgetSandbox: missing resource \(sub)/\(name).\(ext) — run `pnpm build:ios`")
+    /// Name of the bundle `WidgetSandboxResources` builds; a client that runs widget JavaScript in its own process links
+    /// that product (WidgetSandboxNova and WidgetSandboxQuickJS do). A client that does not finds none and gets empty
+    /// bundles with `refusal` set: nothing it does in process can run them, and nothing traps.
+    public static let resourceBundleName = "WidgetSandbox_WidgetSandboxResources.bundle"
+    public static let missingRefusal = "the widget sandbox resources are not in this process"
+
+    static func locateBundle() -> Bundle? {
+        var places: [URL?] = [Bundle.main.resourceURL, Bundle.main.bundleURL, Bundle(for: SandboxResources.self).resourceURL, Bundle(for: SandboxResources.self).bundleURL.deletingLastPathComponent()]
+        places += Bundle.allBundles.map { $0.bundleURL.deletingLastPathComponent() }
+        for place in places.compactMap({ $0 }) {
+            if let bundle = Bundle(url: place.appendingPathComponent(resourceBundleName)) {
+                return bundle
             }
-            return s
         }
-        self.init(sandboxBundle: read("sandbox-bundle", "js", "WidgetJS"), rendererBundle: read("renderer-bundle", "js", "WidgetJS"),
-                  validatorBundle: read("validator-bundle", "js", "WidgetJS"),
-                  sandboxBytecode: bundle.url(forResource: "sandbox-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) },
-                  validatorBytecode: bundle.url(forResource: "validator-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) })
+        return nil
+    }
+
+    /// `bundle` defaults to the `WidgetSandboxResources` bundle when this process has one.
+    public convenience init(bundle: Bundle? = nil) {
+        guard let bundle = bundle ?? SandboxResources.locateBundle() else {
+            self.init(missing: SandboxResources.missingRefusal)
+            return
+        }
+        func read(_ name: String, _ ext: String, _ sub: String) -> String? {
+            guard let url = bundle.url(forResource: name, withExtension: ext, subdirectory: sub) else { return nil }
+            return try? String(contentsOf: url, encoding: .utf8)
+        }
+        guard let sandbox = read("sandbox-bundle", "js", "WidgetJS"), let renderer = read("renderer-bundle", "js", "WidgetJS"), let validator = read("validator-bundle", "js", "WidgetJS") else {
+            self.init(missing: SandboxResources.missingRefusal)
+            return
+        }
+        self.init(sandboxBundle: sandbox, rendererBundle: renderer, validatorBundle: validator,
+                  sandboxBytecode: bundle.url(forResource: "sandbox-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "sandbox-bundle"),
+                  validatorBytecode: bundle.url(forResource: "validator-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "validator-bundle"))
+    }
+
+    private init(missing reason: String) {
+        sandboxBundle = ""
+        rendererBundle = ""
+        validatorBundle = ""
+        sandboxBytecode = nil
+        validatorBytecode = nil
+        refusal = reason
     }
 
     /// Bundles from elsewhere (a client's own resource layout, tests).

@@ -14,6 +14,18 @@ import AppKit
 #endif
 
 public struct WidgetDiagnostics {
+    public static let maxLogBytes = 4 << 20
+    public static let maxDiagnosticBytes = 1 << 20
+
+    static func boundedText(_ text: String, bytes: Int = 4000) -> String {
+        guard text.utf8.count > bytes else { return text }
+        var end = text.utf8.index(text.utf8.startIndex, offsetBy: bytes)
+        while end.samePosition(in: text.unicodeScalars) == nil {
+            text.utf8.formIndex(before: &end)
+        }
+        return String(text[..<end])
+    }
+
     public var logs: [(level: String, text: String)] = []
     public var diags: [String: (count: Int, details: [String])] = [:]
     /// The raw bridge calls that passed the glue's checks (the deprecated `onBridge` view of `actions`).
@@ -82,6 +94,9 @@ public final class WidgetHost: SandboxEngineDelegate {
         public var nativeScrolling = false
         /// Optional wire forms to advertise (SandboxConfig.features), e.g. `canvasWords`, `binaryOps`; empty means plain JSON.
         public var features: Set<String> = []
+        /// The build of QuickJS that runs the widget's code: `.native` unless the client opts into `.boxed`
+        /// (docs/decisions.md, "QuickJS in a wasm2c box"). The validator's engine is always native.
+        public var engine: QuickJSBackend = .default
         /// Side channels next to the DOM protocol, one fresh instance per host (e.g. the twidget kit's 3D surfaces).
         public var sideChannels: [() -> WidgetSideChannel] = []
         /// Build the QuickJS runtime and evaluate the sandbox bundle while the renderer document is still loading, instead of after `ready`.
@@ -92,6 +107,9 @@ public final class WidgetHost: SandboxEngineDelegate {
         public var asyncValidation = false
         /// Boot hosts that the feed creates ahead of the viewport on a background queue (WidgetPreparer) and adopt them once their first content is laid out.
         public var backgroundBoot = false
+        /// The widget's identity for its main-time meter (MainTimeMeter.key): a message id, not the host, so a restart or
+        /// a scroll rebuild keeps the widget's grace and trips.
+        public var meterKey: String?
         public var assetResolver: WidgetAssetResolver?
         /// `.strict` unless a test or tool asks for `.compat` (SandboxPolicy).
         public var policy: SandboxPolicy = .strict
@@ -101,6 +119,14 @@ public final class WidgetHost: SandboxEngineDelegate {
         /// the message time at the bottom and its corner; zero (the default) with a caption below it. Pass it here, before the first
         /// render, so the first height already has the band; later only with the bubble's layout (`setContentSafeArea`).
         public var contentSafeArea = WidgetContentSafeArea()
+        /// The device's edges over the widget (docs/sdk-v1.md §2.17): on a profile page (`context.surface`) the status bar
+        /// and the cutout, the home indicator, the sides in landscape; ignored (0) in a bubble. Pass it here, before the
+        /// first render; later only with the screen's layout (`setSafeArea`), never per frame. On a page `contentSafeArea`
+        /// is the native header over the top and the Start / Open App button over the bottom, measured inside this one.
+        public var safeArea = WidgetSafeArea()
+        /// On a profile page: the widget's whole area edge to edge, in points (the screen under the native header and
+        /// button included): `--tg-viewport-height`, and the page is never shorter. Ignored in a bubble. Later: `setViewportHeight`.
+        public var viewportHeight: Double = 0
         /// Web Storage of this message as the client keeps it (docs/sdk-v1.md §5.4); over the quota it is dropped whole (`storage-rejected`).
         public var storage = WidgetStorage()
         /// The bot's `chatData` and `publicData` as the message has them now (docs/sdk-v1.md §2.13); later edits go through `setData`.
@@ -114,6 +140,8 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     public let view: PlatformView
     private var state = WidgetDiagnostics()
+    private var retainedLogBytes = 0
+    private var retainedDiagnosticBytes = 0
     private let publishLock = NSLock()
     private var published = WidgetDiagnostics()
     public var diagnostics: WidgetDiagnostics {
@@ -170,7 +198,7 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     private let engine: SandboxEngine
     private let sideChannels: [WidgetSideChannel]
-    private let validator: TrustedValidator
+    private let validator: WidgetValidator
     private let renderer: Renderer
     private let options: Options
     /// What the engine boots with; `setData` before the engine starts updates its data. Executor only after init.
@@ -187,7 +215,7 @@ public final class WidgetHost: SandboxEngineDelegate {
         case beginTask
         case endTask
     }
-    private var pendingToRenderer: [Outgoing] = []
+    private var pendingToRenderer: [() -> Void] = []
     private let typedOps: Bool
     private var destroyed = false
     private var viewport: (w: Double, h: Double, dpr: Double)
@@ -196,10 +224,18 @@ public final class WidgetHost: SandboxEngineDelegate {
     private var qid = 0
     private var pendingQuery: PendingQuery?
     private let queryLock = NSLock()
-    private let minHeight: CGFloat = 50
     private let maxHeight: CGFloat
+    /// A profile page's checked viewport (0 in a bubble), `setViewportHeight`.
+    private var viewportHeight: Double = 0
     private let createdAt = Date()
     private var opsSent = 0
+    /// Whether the renderer reported a size, and whether its last report said it had painted: it reports a size only
+    /// when it changes, so ops that keep the size bring no new report.
+    private var sizeReported = false
+    private var lastSizePainted = true
+    /// For each render ack not answered yet (oldest first), how many batches had been sent when it was asked for: the
+    /// renderer answers in order, after applying everything sent before the query.
+    private var renderAcksInFlight: [Int] = []
     public private(set) var frameCount = 0
 
     /// `theme`: the chat's theme for this bubble (docs/sdk-v1.md §5.1). `rendererFactory`: the renderer; the WebView renderer when nil.
@@ -238,7 +274,7 @@ public final class WidgetHost: SandboxEngineDelegate {
             validator.onDiag = { k, d in diagSink(k, d) }
             prewarmed.append("validator")
         } else {
-            validator = TrustedValidator.background(theme: theme, resources: resources, thread: options.sharedValidatorThread ? TrustedValidator.sharedThreadForNextValidator() : nil) { k, d in diagSink(k, d) }
+            validator = WidgetValidators.make(theme: theme, resources: resources, shared: options.sharedValidatorThread) { k, d in diagSink(k, d) }
         }
         var config = SandboxConfig(innerWidth: viewport.w, innerHeight: viewport.h, devicePixelRatio: scale, theme: theme)
         config.memoryLimitBytes = options.memoryLimitBytes
@@ -254,18 +290,19 @@ public final class WidgetHost: SandboxEngineDelegate {
         config.themeParams = widgetTheme.params
         config.locale = options.locale
         config.contentSafeArea = options.contentSafeArea
+        config.safeArea = options.safeArea
         config.storage = options.storage
         config.data = options.data
         config.context = options.context
         self.config = config
         let keepsEngineInProcess = !sideChannels.isEmpty && SandboxEngine.sideChannelsInstall
-        if !keepsEngineInProcess, options.pools, let pooled = EnginePool.shared.take(features: options.features) {
+        if !keepsEngineInProcess, options.pools, let pooled = EnginePool.shared.take(features: options.features, backend: options.engine) {
             engine = pooled
             prewarmed.append("engine")
         } else if keepsEngineInProcess {
-            engine = SandboxEngine(resources: resources, features: options.features)
+            engine = SandboxEngine(resources: resources, features: options.features, backend: options.engine)
         } else {
-            engine = SandboxEngine.make(resources: resources, features: options.features)
+            engine = SandboxEngine.make(resources: resources, features: options.features, backend: options.engine)
         }
         state.prewarmed = prewarmed.joined(separator: "+")
         validator.setAssetResolver(options.assetResolver)
@@ -279,7 +316,6 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
         #endif
         validator.useNativeModel(engine.runtimeFeatures.contains("binaryOps"))
-        engine.delegate = self
         // The validator's time on the widget's messages counts against its JS quota (docs/decisions.md, "The validator's time counts").
         validator.setCpuSink { [weak engine] ms in engine?.chargeValidator(ms: ms) }
         let channels = sideChannels
@@ -313,11 +349,23 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
         // The theme variables go first, before the renderer can announce `ready` (a pooled one replays it when onMessage is set).
         toRenderer(widgetTheme.rendererMessage)
+        // The place first: it bounds both safe-area layers and sets a page's viewport.
+        viewportHeight = options.context.surface.checkViewportHeight(options.viewportHeight)
+        toRenderer(options.context.surface.rendererMessage(viewportHeight: viewportHeight))
         toRenderer(options.contentSafeArea.rendererMessage)
+        toRenderer(options.safeArea.rendererMessage)
         // Under strict the renderer counts heavy boxes and reports `limit` past them (docs/decisions.md "Heavy boxes"); compat counts nothing.
         toRenderer("{\"type\":\"policy\",\"policy\":\"\(options.policy.rawValue)\"}")
-        renderer.onMessage = { [weak self] json in self?.onRenderer(json) }
         publish()
+        engine.delegate = self
+        renderer.onMessage = { [weak self] json in self?.onRenderer(json) }
+        (renderer as? ParsedMessageRenderer)?.onParsedMessage = { [weak self] msg, encoded in self?.onRenderer(message: msg, encoded: encoded) }
+        if let timed = renderer as? MainTimedRenderer {
+            let meter = MainTimeMeter(label: "widget", key: options.meterKey)
+            meter.onTrip = { [weak self] in self?.mainTimeTripped() }
+            timed.mainMeter = meter
+            mainMeter = meter
+        }
         if !rendererLoaded && !executor.isMain && !executor.isCurrent {
             rendererLoaded = true
             let loading = renderer
@@ -353,11 +401,19 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
     }
 
+    private func preservingCallback(_ block: @escaping () -> Void) -> () -> Void {
+        return engine.isRemote ? RemoteCallbackBudget.preserving(block) : block
+    }
+
     private func onMain(_ block: @escaping () -> Void) {
+        let block = preservingCallback(block)
         if Thread.isMainThread {
-            block()
+            metered(block)
         } else {
-            DispatchQueue.main.async(execute: block)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return block() }
+                self.metered(block)
+            }
         }
     }
 
@@ -405,6 +461,30 @@ public final class WidgetHost: SandboxEngineDelegate {
         config.contentSafeArea = area
         toRenderer(area.rendererMessage)
         engine.contentSafeArea(area)
+    }
+
+    /// The device's edges over the widget changed with the screen's layout (docs/sdk-v1.md §2.17): a rotation, a window
+    /// resized. The renderer gets the `--tg-safe-area-inset-*` variables and the widget `safeAreaInset` and
+    /// `safeAreaChanged`, from this one call; never per frame. Always 0 in a bubble.
+    public func setSafeArea(_ area: WidgetSafeArea) {
+        guard executor.isCurrent else {
+            return executor.async { [weak self] in self?.setSafeArea(area) }
+        }
+        guard !destroyed else { return }
+        config.safeArea = area
+        toRenderer(area.rendererMessage)
+        engine.safeArea(area)
+    }
+
+    /// A profile page's viewport changed with the screen's layout: `--tg-viewport-height`, and the page's least height.
+    /// Ignored in a bubble.
+    public func setViewportHeight(_ height: Double) {
+        guard executor.isCurrent else {
+            return executor.async { [weak self] in self?.setViewportHeight(height) }
+        }
+        guard !destroyed else { return }
+        viewportHeight = options.context.surface.checkViewportHeight(height)
+        toRenderer(options.context.surface.rendererMessage(viewportHeight: viewportHeight))
     }
 
     /// The bot's data changed (`updateMessageWidgetData`, or a new `public_data` from polling the shared object;
@@ -468,7 +548,9 @@ public final class WidgetHost: SandboxEngineDelegate {
         destroyed = true
         engine.terminate()
         sideChannels.forEach { $0.destroy() }
+        pendingToRenderer.removeAll()
         renderer.onMessage = nil
+        (renderer as? ParsedMessageRenderer)?.onParsedMessage = nil
         renderer.onDiag = nil
         if options.pools, options.recyclesRenderers, let web = renderer as? RendererWebView {
             RendererPool.shared.recycle(web)
@@ -479,7 +561,7 @@ public final class WidgetHost: SandboxEngineDelegate {
         validatorLock.lock()
         validatorReleased = true
         validatorLock.unlock()
-        if options.pools, TrustedValidator.isShared(validator.thread) { ValidatorPool.shared.recycle(validator) }
+        if options.pools, validator.recyclable { ValidatorPool.shared.recycle(validator) }
     }
 
     // MARK: engine → host (engine queue)
@@ -492,6 +574,7 @@ public final class WidgetHost: SandboxEngineDelegate {
     private var validatorReleased = false
 
     private func validate(_ work: @escaping () -> Void) {
+        let work = preservingCallback(work)
         let guarded = { [weak self] in
             guard let self = self else { return }
             self.validatorLock.lock()
@@ -507,11 +590,33 @@ public final class WidgetHost: SandboxEngineDelegate {
     }
 
     private func deliver(_ block: @escaping () -> Void) {
+        let block = preservingCallback(block)
         if options.asyncValidation {
-            executor.paced(block)
+            executor.paced { [weak self] in
+                guard let self = self else { return block() }
+                self.metered(block)
+            }
+        } else {
+            metered(block)
+        }
+    }
+
+    /// The meter of a widget whose renderer is another process's (`MainTimedRenderer`); nil for in-process renderers,
+    /// whose own drawing runs inside these blocks.
+    public private(set) var mainMeter: MainTimeMeter?
+    public static let mainTimeReason = "the widget took too much of the main thread"
+
+    private func metered(_ block: () -> Void) {
+        if let meter = mainMeter, Thread.isMainThread {
+            meter.measure(block)
         } else {
             block()
         }
+    }
+
+    private func mainTimeTripped() {
+        die(Self.mainTimeReason)
+        (renderer as? MainTimedRenderer)?.mainTimeTripped(Self.mainTimeReason)
     }
 
     private func inOrder(_ block: @escaping () -> Void) {
@@ -532,23 +637,72 @@ public final class WidgetHost: SandboxEngineDelegate {
         self.engine(engine, ops: json, canvas: [:])
     }
 
+    /// Ops batches the engine sent that the validator has not taken up yet. Past either cap the engine is outrunning
+    /// validation (a validator in another process can hold a batch for seconds): the widget stops with `backlogReason`
+    /// instead of queueing more.
+    public static let maxPendingBatches = 64
+    public static let maxPendingBytes = 64 << 20
+    public static let backlogReason = "the widget engine sent ops faster than they could be validated"
+    private let backlogLock = NSLock()
+    private var backlogBatches = 0
+    private var backlogBytes = 0
+
+    private static func canvasBytes(_ canvas: [Int: WidgetCanvasBatch]) -> Int {
+        return canvas.values.reduce(0) { total, batch in total + batch.words.count * 8 + batch.strings.reduce(0) { $0 + $1.utf8.count + 16 } }
+    }
+
+    private func enterBacklog(_ bytes: Int) -> Bool {
+        backlogLock.lock()
+        defer { backlogLock.unlock() }
+        guard backlogBatches < Self.maxPendingBatches, backlogBytes + bytes <= Self.maxPendingBytes else { return false }
+        backlogBatches += 1
+        backlogBytes += bytes
+        return true
+    }
+
+    private func leaveBacklog(_ bytes: Int) {
+        backlogLock.lock()
+        backlogBatches -= 1
+        backlogBytes -= bytes
+        backlogLock.unlock()
+    }
+
+    public var pendingValidation: (batches: Int, bytes: Int) {
+        backlogLock.lock()
+        defer { backlogLock.unlock() }
+        return (backlogBatches, backlogBytes)
+    }
+
     public func engine(_ engine: SandboxEngine, ops json: String, canvas: [Int: WidgetCanvasBatch]) {
+        let bytes = json.utf8.count + Self.canvasBytes(canvas)
+        guard enterBacklog(bytes) else {
+            return deliver { self.die(Self.backlogReason) }
+        }
         validate { [self] in
             let batch = validator.processOpsForRenderer(json, canvas: canvas, typed: typedOps)
             let nodes = validator.nodeCount
             let stopped = validator.stopped
+            let prebuilt: String?
+            if case .json(let clean) = batch {
+                prebuilt = "{\"type\":\"ops\",\"ops\":" + clean + "}"
+            } else {
+                prebuilt = nil
+            }
             deliver {
+                defer { self.leaveBacklog(bytes) }
                 // A counted cap passed under strict: the widget stops like it does for memory or CPU (the renderer keeps its last render).
                 if let stopped { return self.die(stopped) }
                 switch batch {
                 case .empty:
                     break
-                case .json(let clean):
+                case .json:
                     self.opsSent += 1
-                    self.toRenderer(.json("{\"type\":\"ops\",\"ops\":\(clean)}"))
+                    self.toRenderer(.json(prebuilt ?? "{}"))
+                    self.askForRenderAckAfterFirstOps()
                 case .ops(let ops):
                     self.opsSent += 1
                     self.toRenderer(.ops(ops))
+                    self.askForRenderAckAfterFirstOps()
                 }
                 self.state.nodes = nodes
             }
@@ -556,21 +710,34 @@ public final class WidgetHost: SandboxEngineDelegate {
     }
 
     public func engine(_ engine: SandboxEngine, binaryOps: BinaryOpsPayload, canvas: [Int: WidgetCanvasBatch]) {
+        let bytes = binaryOps.words.count * 4 + binaryOps.strings.count + Self.canvasBytes(canvas)
+        guard enterBacklog(bytes) else {
+            return deliver { self.die(Self.backlogReason) }
+        }
         validate { [self] in
             let batch = validator.processBinary(binaryOps, canvas: canvas, typed: typedOps)
             let nodes = validator.nodeCount
             let stopped = validator.stopped
+            let prebuilt: String?
+            if case .json(let clean) = batch {
+                prebuilt = "{\"type\":\"ops\",\"ops\":" + clean + "}"
+            } else {
+                prebuilt = nil
+            }
             deliver {
+                defer { self.leaveBacklog(bytes) }
                 if let stopped { return self.die(stopped) }
                 switch batch {
                 case .empty:
                     break
-                case .json(let clean):
+                case .json:
                     self.opsSent += 1
-                    self.toRenderer(.json("{\"type\":\"ops\",\"ops\":\(clean)}"))
+                    self.toRenderer(.json(prebuilt ?? "{}"))
+                    self.askForRenderAckAfterFirstOps()
                 case .ops(let ops):
                     self.opsSent += 1
                     self.toRenderer(.ops(ops))
+                    self.askForRenderAckAfterFirstOps()
                 }
                 self.state.nodes = nodes
             }
@@ -638,11 +805,17 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
     }
     public func engineRequestsFrame(_ engine: SandboxEngine) {
-        executor.paced { self.toRenderer("{\"type\":\"requestFrame\"}") }
+        executor.paced(preservingCallback { self.toRenderer("{\"type\":\"requestFrame\"}") })
     }
     public func engine(_ engine: SandboxEngine, log level: String, text: String) {
         inOrder {
-            if self.state.logs.count < 5000 { self.state.logs.append((level, text)) }
+            let level = WidgetDiagnostics.boundedText(level, bytes: 64)
+            let text = WidgetDiagnostics.boundedText(text)
+            let bytes = level.utf8.count + text.utf8.count
+            if self.state.logs.count < 5000, bytes <= WidgetDiagnostics.maxLogBytes - self.retainedLogBytes {
+                self.state.logs.append((level, text))
+                self.retainedLogBytes += bytes
+            }
             if level == "error", text.hasPrefix("Uncaught ") {
                 self.state.lastError = text
                 self.tasksAtError = self.state.stats.tasks
@@ -740,25 +913,55 @@ public final class WidgetHost: SandboxEngineDelegate {
         validate { [self] in
             validator.markLoaded() // after the loading tasks' ops: text changes are rate-limited from here on
             let deliver = {
+                guard !self.state.loaded else { return }
                 self.state.loaded = true
                 self.state.loadedMs = loadedMs
                 self.changed()
-                self.toRenderer("{\"type\":\"query\",\"qid\":\(Self.renderAckQid),\"query\":{\"q\":\"viewport\"}}")
+                self.askForRenderAck()
             }
             self.deliver(deliver)
         }
     }
     /// qid of the host's own post-load ack query; engine queries count up from 1.
     private static let renderAckQid = -1
+
+    private func askForRenderAck() {
+        guard renderAcksInFlight.isEmpty else { return }
+        renderAcksInFlight.append(opsSent)
+        toRenderer("{\"type\":\"query\",\"qid\":\(Self.renderAckQid),\"query\":{\"q\":\"viewport\"}}")
+    }
+
+    /// The first batch sent after the render ack was answered (a widget that drew nothing while loading) asks for
+    /// another ack, answered once the renderer has applied it.
+    private func askForRenderAckAfterFirstOps() {
+        guard opsSent == 1, state.rendered, state.firstContentMs == nil, renderAcksInFlight.isEmpty else { return }
+        askForRenderAck()
+    }
+
+    /// The first content is the first size report after ops reached the renderer, or, when the size was reported
+    /// before them and they did not change it (a renderer that was ready before a slower engine sent anything), the
+    /// answer to a render ack asked for after them. An ack asked for before the first ops proves nothing about them:
+    /// if ops went out while it was on its way, another one is asked for.
+    private func renderAckAnswered() {
+        let covered = renderAcksInFlight.isEmpty ? 0 : renderAcksInFlight.removeFirst()
+        guard state.firstContentMs == nil, opsSent > 0 else { return }
+        if covered > 0 {
+            guard sizeReported, lastSizePainted else { return }
+            state.firstContentMs = Date().timeIntervalSince(createdAt) * 1000
+            changed()
+        } else if renderAcksInFlight.isEmpty {
+            askForRenderAck()
+        }
+    }
     public func engine(_ engine: SandboxEngine, stats: SandboxStats) {
-        executor.async {
+        executor.async(preservingCallback {
             self.state.stats = stats
             if self.state.lastError != nil, stats.tasks > self.tasksAtError + 1 { self.state.lastError = nil }
             self.changed()
-        }
+        })
     }
     public func engine(_ engine: SandboxEngine, died reason: String) {
-        executor.paced { self.die(reason) }
+        executor.paced(preservingCallback { self.die(reason) })
     }
 
     /// The runtime is gone (memory, CPU, a counted cap): the reason goes into the diagnostics, the renderer keeps the last
@@ -791,7 +994,12 @@ public final class WidgetHost: SandboxEngineDelegate {
     // MARK: renderer → host (main thread)
 
     private func onRenderer(_ json: String) {
-        guard let msg = SandboxEngine.parse(json) as? [String: Any], let type = msg["type"] as? String else { return }
+        guard let msg = SandboxEngine.parse(json) as? [String: Any] else { return }
+        onRenderer(message: msg)
+    }
+
+    private func onRenderer(message msg: [String: Any], encoded: [String: String] = [:]) {
+        guard let type = msg["type"] as? String else { return }
         switch type {
         case "ready":
             if rendererReady { return }
@@ -799,7 +1007,7 @@ public final class WidgetHost: SandboxEngineDelegate {
             state.rendererReadyMs = Date().timeIntervalSince(createdAt) * 1000
             let queued = pendingToRenderer
             pendingToRenderer = []
-            queued.forEach(deliver)
+            queued.forEach { $0() }
             startEngine()
         case "event":
             // A preview takes no input: a tap on it selects the result (the client's), and the widget gets nothing.
@@ -810,9 +1018,9 @@ public final class WidgetHost: SandboxEngineDelegate {
                 if ((ev as? [String: Any])?["type"] as? String) == "pointerdown" { pressBegan() }
                 // Only input the renderer saw as real (the DOM event's isTrusted; every input event of a native renderer) is a gesture.
                 if (msg["trusted"] as? Bool) == true, let gesture = gesture(for: ev) {
-                    engine.activationEvent(json: Self.json(ev), gesture: gesture)
+                    engine.activationEvent(json: encoded["ev"] ?? Self.json(ev), gesture: gesture)
                 } else {
-                    engine.event(json: Self.json(ev))
+                    engine.event(json: encoded["ev"] ?? Self.json(ev))
                 }
             }
         case "result":
@@ -823,6 +1031,7 @@ public final class WidgetHost: SandboxEngineDelegate {
                     state.renderedMs = Date().timeIntervalSince(createdAt) * 1000
                     changed()
                 }
+                renderAckAnswered()
                 return
             }
             queryLock.lock()
@@ -830,10 +1039,13 @@ public final class WidgetHost: SandboxEngineDelegate {
             queryLock.unlock()
             guard match else { return }
             let binary = (msg["binaryBase64"] as? String).flatMap { Data(base64Encoded: $0) }
-            resolveQuery(json: Self.json(msg["result"] ?? NSNull()), binary: binary)
+            resolveQuery(json: encoded["result"] ?? Self.json(msg["result"] ?? NSNull()), binary: binary)
         case "size":
-            let height = min(max(CGFloat((msg["height"] as? NSNumber)?.doubleValue ?? 0), minHeight), maxHeight)
-            if state.firstContentMs == nil, opsSent > 0, (msg["painted"] as? Bool) != false {
+            // A bubble's height is the content's in [50, maximumHeight], a profile page's at least its viewport (WidgetSurface).
+            let height = CGFloat(options.context.surface.height(content: (msg["height"] as? NSNumber)?.doubleValue ?? 0, viewport: viewportHeight, bubbleMaximum: Double(maxHeight)))
+            sizeReported = true
+            lastSizePainted = (msg["painted"] as? Bool) != false
+            if state.firstContentMs == nil, opsSent > 0, lastSizePainted {
                 state.firstContentMs = Date().timeIntervalSince(createdAt) * 1000
                 changed()
             }
@@ -847,7 +1059,7 @@ public final class WidgetHost: SandboxEngineDelegate {
                 engine.viewport(innerWidth: vp.0, innerHeight: vp.1, dpr: vp.2)
             }
         case "resize":
-            if let entries = msg["entries"] { engine.resize(entriesJson: Self.json(entries)) }
+            if let entries = msg["entries"] { engine.resize(entriesJson: encoded["entries"] ?? Self.json(entries)) }
         case "frame":
             frameCount += 1
             engine.frame(time: (msg["time"] as? NSNumber)?.doubleValue ?? 0)
@@ -892,7 +1104,11 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     private func toRenderer(_ message: Outgoing) {
         if destroyed { return }
-        if rendererReady { deliver(message) } else { pendingToRenderer.append(message) }
+        if rendererReady {
+            deliver(message)
+        } else {
+            pendingToRenderer.append(preservingCallback { [weak self] in self?.deliver(message) })
+        }
     }
 
     private func deliver(_ message: Outgoing) {
@@ -904,13 +1120,35 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
     }
 
+    public static let maxDiagKinds = 64
+    public static let maxDiagsPerSecond = 100
+    private var diagWindowStart: CFTimeInterval = 0
+    private var diagsInWindow = 0
+
     private func diag(_ kind: String, _ detail: String) {
         guard executor.isCurrent else {
             return executor.async { [weak self] in self?.diag(kind, detail) }
         }
+        let now = CACurrentMediaTime()
+        if now - diagWindowStart >= 1 {
+            diagWindowStart = now
+            diagsInWindow = 0
+        }
+        diagsInWindow += 1
+        guard diagsInWindow <= Self.maxDiagsPerSecond else { return }
+        let kind = WidgetDiagnostics.boundedText(kind, bytes: 64)
+        let detail = WidgetDiagnostics.boundedText(detail)
+        guard state.diags[kind] != nil || state.diags.count < Self.maxDiagKinds else { return }
+        if state.diags[kind] == nil {
+            guard kind.utf8.count <= WidgetDiagnostics.maxDiagnosticBytes - retainedDiagnosticBytes else { return }
+            retainedDiagnosticBytes += kind.utf8.count
+        }
         var entry = state.diags[kind] ?? (0, [])
         entry.count += 1
-        if entry.details.count < 50 { entry.details.append(detail) }
+        if entry.details.count < 50, detail.utf8.count <= WidgetDiagnostics.maxDiagnosticBytes - retainedDiagnosticBytes {
+            entry.details.append(detail)
+            retainedDiagnosticBytes += detail.utf8.count
+        }
         state.diags[kind] = entry
         changed()
     }
@@ -932,15 +1170,20 @@ public final class WidgetHost: SandboxEngineDelegate {
         publishLock.unlock()
         guard schedule else { return }
         DispatchQueue.main.async {
-            self.publishLock.lock()
-            self.changeScheduled = false
-            let snapshot = self.published
-            self.publishLock.unlock()
-            self.onChange?(snapshot)
+            self.metered {
+                self.publishLock.lock()
+                self.changeScheduled = false
+                let snapshot = self.published
+                self.publishLock.unlock()
+                self.onChange?(snapshot)
+            }
         }
     }
 
     static func json(_ value: Any) -> String { SandboxEngine.json(value) }
+
+    /// The JSON the host writes for a member of a renderer message, for a `ParsedMessageRenderer` to build off the main thread.
+    public static func encodedMember(_ value: Any) -> String { SandboxEngine.json(value) }
 
     /// A JSON `true` (not a number that bridges to one).
     static func isTrue(_ value: Any?) -> Bool {

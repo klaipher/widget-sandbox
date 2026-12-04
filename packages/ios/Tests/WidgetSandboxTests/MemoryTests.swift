@@ -2,7 +2,7 @@ import XCTest
 import Darwin
 @testable import WidgetSandbox
 
-final class MemoryTests: XCTestCase {
+final class MemoryTests: QuickJSTestCase {
     private static let tree = """
         [{"op":"el","id":2,"tag":"html","attrs":{}},{"op":"el","id":3,"tag":"body","attrs":{}},{"op":"ins","parent":1,"id":2,"before":null},{"op":"ins","parent":2,"id":3,"before":null},\
         {"op":"el","id":4,"tag":"div","attrs":{"class":"card"}},{"op":"text","id":5,"data":"secret of the previous widget"},{"op":"ins","parent":4,"id":5,"before":null},{"op":"ins","parent":3,"id":4,"before":null}]
@@ -28,21 +28,30 @@ final class MemoryTests: XCTestCase {
         XCTAssertEqual(rebuilt.nodes, built.nodes)
     }
 
+    /// Nova compiles the whole validator bundle when it loads it (QuickJS reads functions from `.qbc` as they run): about
+    /// 2.5 MB live by Nova's count of what its allocations hold, all of it reachable bytecode. The bound is the one
+    /// for Nova's former estimate of its heap (2 MB over 1.5 MB measured) times what the count adds (2.46 MB over 1.47).
     func testValidatorDropsItsBuildGarbage() throws {
         let validator = try TrustedValidator(theme: "light") { _, _ in }
+        let bound = QuickJSBackend.validatorDefault == .nova ? 3_300_000 : 1_500_000
         let usage = try XCTUnwrap(validator.memoryUsage)
-        XCTAssertLessThan(try XCTUnwrap(usage["malloc"]), 1_500_000, "\(usage)")
+        XCTAssertLessThan(try XCTUnwrap(usage["malloc"]), bound, "\(usage)")
         validator.reset(theme: "light")
         let recycled = try XCTUnwrap(validator.memoryUsage)
-        XCTAssertLessThan(try XCTUnwrap(recycled["malloc"]), 1_500_000, "\(recycled)")
+        XCTAssertLessThan(try XCTUnwrap(recycled["malloc"]), bound, "\(recycled)")
     }
 
+    /// Nova compiles every function of the bundle when it loads it (QuickJS reads them from `.qbc` as they run), so
+    /// its live heap after the bundle is larger: about 4.9 MB by Nova's count of what its allocations hold, all of it
+    /// reachable bytecode, none of it garbage. The bound is the one for Nova's former estimate of its heap (4 MB over
+    /// 3.1 MB measured) times what the count adds (4.93 MB over 3.06).
     func testPrewarmedEngineDropsItsBundleGarbage() throws {
         let engine = SandboxEngine()
         engine.prewarm()
         XCTAssertTrue(engine.isPrewarmed)
         let usage = try XCTUnwrap(engine.memoryUsage)
-        XCTAssertLessThan(try XCTUnwrap(usage["malloc"]), 2_500_000, "\(usage)")
+        let bound = QuickJSBackend.default == .nova ? 6_400_000 : 2_500_000
+        XCTAssertLessThan(try XCTUnwrap(usage["malloc"]), bound, "\(usage)")
         engine.terminate()
     }
 

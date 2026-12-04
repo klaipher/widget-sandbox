@@ -4,7 +4,7 @@ import WidgetSandboxProtocol
 
 /// A client-mode engine whose remote side is the test: every privileged call is forged, so only the host's own
 /// gates (taps it delivered, visibility, the message's flags) decide.
-final class RemoteEngineTests: XCTestCase {
+final class RemoteEngineTests: QuickJSTestCase {
     private final class Channel: SandboxRemoteChannel {
         var sink: SandboxRemoteSink?
         var calls: [String] = []
@@ -412,6 +412,14 @@ final class RemoteEngineTests: XCTestCase {
         XCTAssertEqual(decoded?.theme, "dark")
     }
 
+    func testProfileSurfaceSurvivesRemoteConfiguration() {
+        var config = SandboxConfig(innerWidth: 320, innerHeight: 240, devicePixelRatio: 2, theme: "dark")
+        config.context = WidgetContext(canQuery: true, surface: .profile)
+
+        let decoded = SandboxRemoteCoding.decodeConfig(SandboxRemoteCoding.encode(config: config))
+        XCTAssertEqual(decoded?.context, config.context)
+    }
+
     func testOutcomeAndStatsRoundTrip() {
         for outcome: SandboxRemoteOutcome in [.answer("x"), .answer(nil), .failure(.timeout), .failure(.rateLimited), .failure(.failed), .failure(.notAllowed), .failure(.rejected), .failure(.badRequest), .unsupported] {
             XCTAssertEqual(SandboxRemoteCoding.decodeOutcome(SandboxRemoteCoding.encode(outcome: outcome)), outcome)
@@ -463,7 +471,7 @@ final class RemoteEngineTests: XCTestCase {
 
     func testLoopbackRunsAWidgetThroughTheHost() throws {
         let previous = SandboxEngine.remoteChannelFactory
-        SandboxEngine.remoteChannelFactory = { SandboxLoopbackChannel(features: $0) }
+        SandboxEngine.remoteChannelFactory = { SandboxLoopbackChannel(features: $0, backend: $1) }
         defer { SandboxEngine.remoteChannelFactory = previous }
         let renderer = LoopbackProbe()
         var options = WidgetHost.Options()

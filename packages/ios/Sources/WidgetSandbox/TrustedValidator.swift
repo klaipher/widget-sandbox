@@ -107,7 +107,7 @@ public final class TrustedValidator {
             onDiag("bundle-mismatch", refusal)
             throw BundleStamp.Refused(reason: refusal)
         }
-        let js = QuickJSContext(memoryLimitBytes: 256 << 20, maxStackBytes: JSThread.jsStackLimit)
+        let js = QuickJSContext(memoryLimitBytes: 256 << 20, maxStackBytes: JSThread.jsStackLimit, backend: QuickJSBackend.validatorDefault)
         self.js = js
         var fromBytecode = false
         js.registerFunction("__twNode") { [weak self] args in
@@ -125,11 +125,11 @@ public final class TrustedValidator {
             return .undefined
         }
         // Precompiled when shipped and matching the source, else the source (same rule as the engine).
-        if let bytecode = resources.validatorBytecode {
+        if let bytecode = resources.validatorBytecode, js.backend.runsBytecode {
             do { try js.evaluateBytecode(bytecode, source: resources.validatorBundle); fromBytecode = true }
             catch { onDiag("bytecode", "validator-bundle.js: falling back to source — \("\(error)".split(separator: "\n").first ?? "")") }
         }
-        if !fromBytecode { try js.evaluate(resources.validatorBundle, filename: "validator-bundle.js") }
+        if !fromBytecode { try js.evaluateBundle(resources.validatorBundle, filename: "validator-bundle.js") }
         // Flatten the API into globals so QuickJSContext.call can reach it.
         try js.evaluate("""
             globalThis.__v_processOps = (j) => __twValidator.processOps(j);
@@ -412,7 +412,7 @@ public final class TrustedValidator {
         return typed ? Self.typedOps(out) : .json(out)
     }
 
-    static func typedOps(_ json: String) -> RenderBatch {
+    public static func typedOps(_ json: String) -> RenderBatch {
         guard let list = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else { return .json(json) }
         var ops: [WidgetOp] = []
         ops.reserveCapacity(list.count)

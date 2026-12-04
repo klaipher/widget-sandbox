@@ -1,6 +1,15 @@
 // swift-tools-version:5.9
 import PackageDescription
 
+// The macOS integration branch runs widgets, our bundles and the trusted validator on Nova (packages/nova-engine). The
+// WidgetSandbox library, the one an app links, has no JavaScript engine in it: Nova is in WidgetSandboxNova, which
+// registers it at run time (`registerNovaEngine()`, `QuickJSBackend.useNovaEverywhere()`), so an app can link
+// WidgetSandbox and run every widget and validator in a process of its own. QuickJS is not in WidgetSandbox either: CQuickJS (quickjs-ng) and CQuickJSBox (the same
+// engine in a wasm2c box) are reached only through WidgetSandboxQuickJS, which plugs the native and the boxed engine
+// into WidgetSandbox at run time (QuickJSBackend's engine registry) together with their `.qbc` bytecode, when its
+// `registerQuickJSEngines()` is called. It exists for comparison: the tests (the Nova differential, the QuickJS suites)
+// and tools link it and make that call, Telegram for macOS does neither. Without it `.native` and `.boxed` fail closed,
+// as `.boxed` does where the box is not built.
 let localCheckout = !#filePath.contains("/checkouts/")
 let optimizedC: [CSetting] = localCheckout ? [.unsafeFlags(["-O3"])] : []
 let optimizesDebug = localCheckout && Context.environment["WIDGET_SANDBOX_DEBUG_UNOPTIMIZED"] == nil
@@ -11,7 +20,11 @@ let package = Package(
     products: [
         .library(name: "WidgetSandbox", targets: ["WidgetSandbox"]),
         .library(name: "WidgetSandboxProtocol", targets: ["WidgetSandboxProtocol"]),
+        .library(name: "WidgetSandboxNova", targets: ["WidgetSandboxNova"]),
+        .library(name: "WidgetSandboxResources", targets: ["WidgetSandboxResources"]),
+        .library(name: "WidgetSandboxQuickJS", targets: ["WidgetSandboxQuickJS"]),
         .library(name: "CQuickJS", targets: ["CQuickJS"]),
+        .library(name: "CQuickJSBox", targets: ["CQuickJSBox"]),
     ],
     targets: [
         // QuickJS from the TelegramMessenger/quickjs fork (quickjs-ng 0.17 with fixes; a git
@@ -41,20 +54,65 @@ let package = Package(
                 .define("QJS_DISABLE_DUMPS"),
             ] + optimizedC
         ),
+        // The same QuickJS commit inside a wasm2c box: compiled to wasm and translated back to C by
+        // packages/quickjs-box/build.sh (generated/, committed), with WABT's runtime (wabt/) and a C host
+        // layer over opaque handles (src/, include/). Only src/ is compiled: its files include the
+        // generated code and the runtime after qjsbox_config.h. Opt-in (QuickJSBackend.boxed), macOS only
+        // for now; it must be compiled optimized (an unoptimized box refuses to start).
+        .target(
+            name: "CQuickJSBox",
+            path: "packages/quickjs-box",
+            exclude: ["build.sh", "CLIENTS.md", "manifest.sha256", "guest", "wasm", "generated", "wabt", "tools"],
+            sources: ["src"],
+            publicHeadersPath: "include",
+            cSettings: [
+                .headerSearchPath("generated"),
+                .headerSearchPath("wabt"),
+            ] + optimizedC
+        ),
         // Typed host -> renderer ops for in-process native renderers; no dependencies.
         .target(
             name: "WidgetSandboxProtocol",
             path: "packages/ios/Sources/WidgetSandboxProtocol"
         ),
+        // Nova, a JavaScript engine in Rust without `unsafe`, as a static library behind a small C interface, macOS
+        // only. Its xcframework is built, not committed (packages/nova-engine/README.md: Telegram for macOS builds it
+        // from its nova submodule, anyone else with nova-safe's build script); until it is there, SwiftPM names the
+        // missing file.
+        .binaryTarget(name: "NovaEngineFFI", path: "packages/nova-engine/NovaEngineFFI.xcframework"),
         .target(
             name: "WidgetSandbox",
-            dependencies: ["CQuickJS", "WidgetSandboxProtocol"],
-            path: "packages/ios/Sources/WidgetSandbox",
+            dependencies: ["WidgetSandboxProtocol"],
+            path: "packages/ios/Sources/WidgetSandbox"
+        ),
+        .target(
+            name: "WidgetSandboxResources",
+            path: "packages/ios/Sources/WidgetSandboxResources",
+            resources: [.copy("WidgetJS")]
+        ),
+        // Nova behind WidgetSandbox's engine interface; registers only when `registerNovaEngine()` is called.
+        .target(
+            name: "WidgetSandboxNova",
+            dependencies: [
+                "WidgetSandbox", "WidgetSandboxResources",
+                .target(name: "NovaEngineFFI", condition: .when(platforms: [.macOS])),
+            ],
+            path: "packages/ios/Sources/WidgetSandboxNova"
+        ),
+        // The native and the boxed QuickJS engines behind WidgetSandbox's engine interface, with the bundles' bytecode
+        // (packages/core/scripts/build-native-bundles.ts writes it here).
+        .target(
+            name: "WidgetSandboxQuickJS",
+            dependencies: [
+                "WidgetSandbox", "WidgetSandboxResources", "CQuickJS",
+                .target(name: "CQuickJSBox", condition: .when(platforms: [.macOS])),
+            ],
+            path: "packages/ios/Sources/WidgetSandboxQuickJS",
             resources: [.copy("WidgetJS")]
         ),
         .testTarget(
             name: "WidgetSandboxTests",
-            dependencies: ["WidgetSandbox"],
+            dependencies: ["WidgetSandbox", "WidgetSandboxNova", "WidgetSandboxQuickJS"],
             path: "packages/ios/Tests/WidgetSandboxTests",
             resources: [.copy("Fixtures")]
         ),
