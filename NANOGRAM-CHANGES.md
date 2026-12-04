@@ -1,44 +1,50 @@
 # How this widget-sandbox differs from Telegram's
 
-Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: Telegram's v0.6.5 tag (merged 2026-11-14). Ours: branch `nanogram`, used by Nanogram for iOS, macOS and Android. History:
-[CHANGELOG.md](CHANGELOG.md).
+Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: Telegram's `914a5012` (branch
+`macos/release-283556`, the pin of telegram-macos 13.3.0; it contains v0.6.5, Telegram's macOS line and
+`js-sandbox-rust`), merged 2026-12-04; before it Telegram's v0.6.5 tag (merged 2026-11-14). Ours: branch `nanogram`, used
+by Nanogram for iOS, macOS and Android. History: [CHANGELOG.md](CHANGELOG.md).
 
-### Swift remote engine and agent control (from the macOS app's branch)
-- What: the widget engine can run in another process (`SandboxRemoteChannel`, `SandboxRemoteServer`,
-  `SandboxEngine.remoteChannelFactory`); the host re-decides every privileged call on its own inputs. Wallet requests are
-  kept across it. Agent control reads widget state and runs trusted code in the sandbox for a local assistant.
-- Where: `packages/ios/Sources/WidgetSandbox/` (`RemoteEngine.swift`, `SandboxEngine.swift`, `Pools.swift`,
-  `WidgetHost.swift`), `packages/ios/Tests/WidgetSandboxTests/`.
-- Upstream: no (Apple-only host code).
-
-- Proof wording: the macOS branch (015392fd) changed 9 files against the merge base 3acba1b: 8 are blob-identical to
-  the ones here, and the 9th, `docs/changes.md`, is merged as a union with the Android entries.
-
-### Bubble safe area (from the macOS app's branch)
-- What: `WidgetBubble.setContentSafeArea(_:)` keeps its value for a recreated host.
-- Where: `packages/ios/Sources/WidgetSandbox/WidgetBubble.swift`.
-- Upstream: no.
+Apart from the two changes below and these records, the tree equals Telegram's 914a5012.
 
 ### Nested QuickJS is our fork
 - What: the nested QuickJS submodule (`packages/ios/Sources/CQuickJS/quickjs`) points at https://github.com/klaipher/quickjs.git
-  branch `nanogram` (5c5b5d89, Telegram-iOS 13.5's engine) instead of TelegramMessenger/quickjs (`b526a817` at v0.6.5). That branch is TelegramMessenger/quickjs
-  b526a817 plus the host API of the Nanogram iOS widget runtime (see its NANOGRAM-CHANGES.md); the API is inert unless the host
-  uses it, so the sandbox's own behaviour does not change.
+  branch `nanogram` (2e9ba705) instead of TelegramMessenger/quickjs (`fbc91d85` at 914a5012). That branch is
+  TelegramMessenger/quickjs fbc91d85 plus the host API of the Nanogram iOS widget runtime (see its NANOGRAM-CHANGES.md); the
+  API is inert unless the host uses it, so the sandbox's own behaviour does not change.
 - Where: `.gitmodules` (also `shallow = true`, so recursive clones fetch only the pinned QuickJS commit), the gitlink.
+- Note: the wasm2c box (`packages/quickjs-box`) and `packages/quickjs-wasm/dist` are Telegram's, built from QuickJS
+  b526a81 (`QUICKJS_VERSION`) and an older shim, so the core's `quickjs-box.test.ts` and `wasm-dist.test.ts` fail here as
+  they do on 914a5012 itself. Neither app links them (the box is in `WidgetSandboxQuickJS`, for tests and tools).
 - Upstream: no.
 
-### Bot profile page data, ahead of a tag (Telegram-iOS 13.5)
-- What: the files Telegram-iOS 13.5 vendors from Telegram's untagged `bot-profile` branch (`733594c`, feature commit
-  `fcb001d`), byte for byte: `packages/core/profile.json`, `packages/desktop/sandbox/include/twidget/{sdk_policy,json}.h`
-  and `packages/conformance/` (`auto/46`–`48`, `manifest.json`, `catalogue.json`, `catalogue.md`, `channel.json`,
-  `CLIENTS.md`). With them every file Telegram-iOS 13.5 vendors under `third-party/widget-sandbox` equals this branch's.
-- Why: the iOS runtime's profile tables, `VersionTests`, `PaintPolicyTests` and the conformance runs read these files
-  from this submodule, and Telegram-iOS 13.5's runtime is written against them.
-- Not taken from that branch: the JS core, the desktop and iOS glue, the rebuilt bundles and its QuickJS pin
-  (`fbc91d8`), as in Telegram-iOS 13.5. The branch regenerated `packages/core/src/shared/profile-tables.ts` and
-  `docs/profile-v1.md` from this `profile.json`, so `profile-build.ts --check` (the core's `profile.test.ts`) will call
-  ours stale until the release tag that carries the page is merged (not run for this commit: the clone has no installed dependencies).
-- Upstream: yes, on the `bot-profile` branch; re-merge at the tag.
+### The bot's profile surface in the desktop core's SDK policy header
+- What: `WidgetSurface` (`Message`, `Profile`), `surfaceName` and `WidgetContext.surface` in
+  `packages/desktop/sandbox/include/twidget/sdk_policy.h`, as Telegram's `bot-profile` branch (`733594c`, feature commit
+  `fcb001d`) and Telegram-iOS 13.5 have them. The comment names the geometry in `profile.json`'s `tables.surfaces`.
+- Why: 914a5012 takes `packages/desktop` whole from `js-sandbox-rust` and leaves fcb001d's desktop side out (its merge
+  message says so), but the iOS WidgetRuntime's `HostState` and `Profile` use these from this header.
+- Inert for the desktop core here: nothing in it reads `surface`, and the field defaults to `Message`.
+- Upstream: on the `bot-profile` branch; not in 914a5012's desktop core.
 
-### Not yet done
-- The rest of Telegram's `bot-profile` branch (above). Other untagged commits after v0.6.5 are not taken (releases only).
+## Upstream now (merged 2026-12-04, 914a5012)
+
+These were fork changes until this merge; Telegram's macOS line has them, so they are Telegram's code here.
+
+- The Swift remote engine and agent control, a remote engine's early death reaching a late delegate, the request gate's
+  wallet flag, wallet requests across the remote engine (`RemoteEngine.swift`, `SandboxEngine.swift`, `Pools.swift`,
+  `WidgetHost.swift`, `RemoteEngineTests.swift`, `EngineLifecycleTests.swift`) and the bubble safe area kept for a
+  recreated host (`WidgetBubble.swift`, `WidgetBubbleTests.swift`). Our copies were the macOS app's branch commits
+  (Telegram's `9c08355`, `b1eae00`, `9c3daf3`, `19418e2`, `e26256b`, `015392f`); in every conflicted file ours equalled
+  Telegram's own `e4306c9` (their v0.6.5 merge, an ancestor of 914a5012) byte for byte, so 914a5012's version is those
+  changes plus Telegram's later work on them.
+- The bot's profile page data (`packages/core/profile.json`, `packages/conformance/` `auto/46`–`48`, `manifest.json`,
+  `catalogue.json`, `catalogue.md`, `channel.json`, `CLIENTS.md`): Telegram merged fcb001d (`89c14e7`); the files equal
+  ours. `profile-tables.ts` and `docs/profile-v1.md` are regenerated with them, so the core's `profile.test.ts` passes
+  again.
+- `Json::asInt` answering the end of `int` for a number past it (`json.h`): Telegram's `433bd37`, the same fix.
+- `MAX_BRIDGE_CALL_BYTES` and `MAX_HOST_CALL_BYTES` (`sdk_policy.h`): Telegram's.
+- `docs/changes.md`: both of our entries are in Telegram's file verbatim.
+
+## Not yet done
+- Untagged Telegram commits after 914a5012 are not taken (we follow what telegram-macos and Telegram-iOS releases pin).
