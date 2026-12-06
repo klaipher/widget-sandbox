@@ -4,6 +4,18 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- Merged Telegram's macOS line `d010eb0c` (`macos/safexpc3`, telegram-macos 13.4.0): typed `NSSecureCoding` start options and
+  typed safe area, data and outcomes across the engine process (`SandboxConfigWire`, `SandboxRemoteCoding.values(safeArea:)`,
+  `.safeArea(_:)`, `.wire(outcome:)`, `.outcome(answered:result:failure:)`; `encode(config:)`, `decodeConfig`, `encode/decodeSafeArea`,
+  `encode/decode(data:)`, `encode/decodeOutcome` are gone), prepared widget callbacks through host policy
+  (`SandboxRemoteClient.remotePreparedBridge/Wallet/Storage`), the DEBUG-only parse probe.
+- Merged Telegram's Android line `8cc07581` (`android/shim-review-fixes`, Telegram-Android 13.4.4): the id-lookup cache, unchanged-write and
+  depth-walk fixes of the sandbox shim and validator; `JSThread::reserve`; `TrustedValidator::prepare`. Conflicts (all in
+  `packages/desktop` and the generated bundles) were resolved in favour of the macOS line's Nova-only core, with the Android line's
+  two features ported onto it; the engine switch (`QuickJSBackend`) was not taken (see NANOGRAM-CHANGES.md). Bundles rebuilt.
+  Checks: core unit tests as on 204de74 (the failures left are the same environment ones: Chromium, the wasm dist and the quickjs-box
+  pin), freshness of the shipped bundles now passing; `clang++ -fsyntax-only` on the changed C++ files. No C++ or Swift build.
+
 - Merged Telegram's widget-sandbox 914a5012 (`macos/release-283556`, the pin of telegram-macos 13.3.0; merge 3f32d2c). What it brings, by platform:
   - Swift package: the engines leave the `WidgetSandbox` library. Nova (a JavaScript engine in Rust) is `WidgetSandboxNova` (binary target `NovaEngineFFI`, `packages/nova-engine/NovaEngineFFI.xcframework`, built by the app, not committed; `registerNovaEngine()`, `QuickJSBackend.useNovaEverywhere()`), native and boxed QuickJS are `WidgetSandboxQuickJS` (`registerQuickJSEngines()`, with the `.qbc` bytecode), the JS bundles are `WidgetSandboxResources`; `CQuickJSBox` is QuickJS in a wasm2c box. New in `WidgetSandbox`: `MainTimeMeter` (main-thread time per widget and a service breaker), `WidgetNativeWatchdog`, `RemoteCallbackBudget`, `WidgetValidator` (validators in another process), parsed-message renderers, per-task script limits, pending promise jobs that go on, nested timers clamped to 4 ms, idle tasks kept off the remote wire, the profile surface across XPC. The bundles moved from `Sources/WidgetSandbox/WidgetJS/` to `Sources/WidgetSandboxResources/WidgetJS/` (`.js`) and `Sources/WidgetSandboxQuickJS/WidgetJS/` (`.qbc`).
   - Desktop core (`packages/desktop`, C++): runs on Nova instead of QuickJS (`quickjs_context.{h,cpp}` gone, `nova_context.{h,cpp}`, `engine_platform`; CMake needs `TW_NOVA_ROOT` or `TW_NOVA_LIBRARY`/`TW_NOVA_INCLUDE`), the engine in another process over a framed byte stream (`remote_*`, `sandbox_engine_client.cpp`, `sandbox_engine_shared.cpp`, `widget_host_local.cpp`), a hosted mode, MSVC and 32-bit Windows builds; `WidgetRequestFailure::NotAllowed`. `packages/desktop/WidgetJS/*.qbc` are gone.

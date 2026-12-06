@@ -1,11 +1,13 @@
 # How this widget-sandbox differs from Telegram's
 
-Upstream: https://github.com/TelegramMessenger/widget-sandbox. Base: Telegram's `914a5012` (branch
+Upstream: https://github.com/TelegramMessenger/widget-sandbox. Merged 2026-12-07 on top of that: `d010eb0c` (`macos/safexpc3`,
+the pin of telegram-macos 13.4.0) and `8cc07581` (`android/shim-review-fixes`, the pin of Telegram-Android 13.4.4); see
+"Merged 2026-12-07" below. Base before them: Telegram's `914a5012` (branch
 `macos/release-283556`, the pin of telegram-macos 13.3.0; it contains v0.6.5, Telegram's macOS line and
 `js-sandbox-rust`), merged 2026-12-04; before it Telegram's v0.6.5 tag (merged 2026-11-14). Ours: branch `nanogram`, used
 by Nanogram for iOS, macOS and Android. History: [CHANGELOG.md](CHANGELOG.md).
 
-Apart from the two changes below and these records, the tree equals Telegram's 914a5012.
+Apart from the changes below and these records, the tree equals Telegram's `d010eb0c` (macOS line) plus the parts of `8cc07581` (Android line) listed under "Merged 2026-12-07".
 
 ### Nested QuickJS is our fork
 - What: the nested QuickJS submodule (`packages/ios/Sources/CQuickJS/quickjs`) points at https://github.com/klaipher/quickjs.git
@@ -26,6 +28,44 @@ Apart from the two changes below and these records, the tree equals Telegram's 9
   message says so), but the iOS WidgetRuntime's `HostState` and `Profile` use these from this header.
 - Inert for the desktop core here: nothing in it reads `surface`, and the field defaults to `Message`.
 - Upstream: on the `bot-profile` branch; not in 914a5012's desktop core.
+
+## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
+
+Owner rule of 2026-12-07: always take upstream, port ours on top. Both lines merged whole; the conflicts were the Android
+line's C++ core against the macOS line's, and the generated bundles.
+
+### Taken as upstream has it
+- macOS line `d010eb0c`: prepared widget callbacks only through host policy (`remotePreparedBridge`, `remotePreparedWallet`,
+  `remotePreparedStorage` on `SandboxRemoteClient`), the DEBUG parse probe (`WidgetParseProbe`), typed `NSSecureCoding`
+  start options (`SandboxConfigWire`) and typed safe area, data and outcomes (the JSON wire forms are gone). Clean merge.
+- Android line, JS core: `getElementById` keeps what it found, an unchanged text or class write leaves the element out of
+  the sync, the validator measures nesting depth only after an insert (`bd1a606`, `efa0076`, `8cc0758`; tests in
+  `id-lookup.test.ts`, `strict-limits.test.ts`). Clean merge.
+- Android line, C++ core: `JSThread::reserve(n)` / `reserved()` (threads started ahead, for Telegram Android's engine
+  process whose seccomp filter refuses new threads) and `TrustedValidator::prepare(resources)` / `discardPrepared()` (the
+  widget-independent part of a validator made ahead, `ae8e800`), each with a test in `packages/desktop/tests/test_main.cpp`.
+- The bundles (`sandbox-bundle.js`, `validator-bundle.js`, the `.qbc` of the Swift QuickJS target and of the Android
+  assets) are rebuilt from the merged sources with `build-native-bundles.ts` for ios, desktop and android, not merged as text.
+
+### Not taken as written, and why (owner question)
+- The Android line's engine switch in `packages/desktop`: `QuickJSContext` forwarding to QuickJS or Nova
+  (`quickjs_context.cpp`, `quickjs_engine.h`, `nova_engine.cpp`, `QuickJSBackend`, `quickjsDefaultBackend()`,
+  `quickjsAvailable()`, `novaAvailable()`, `WidgetHostOptions.engine/.validatorEngine`, `SandboxEngine`/`TrustedValidator`
+  `backend` parameters, `-DTW_QUICKJS`, `-DTW_NOVA`/`TW_NOVA_DIR`, `TW_NO_QUICKJS`, `WIDGET_SANDBOX_ENGINE`). The macOS
+  line's core at 914a5012/d010eb0c is Nova-only (`NovaContext`, `engine_platform`, the engine in another process) and
+  `quickjs_context.cpp` does not exist in it, so taking both is not possible; this tree keeps the newer macOS design and
+  ports the Android line's two features (reserve, prepare) onto it, without the `backend` parameter. What Android loses by it:
+  nothing it builds with, because the Nanogram bridge (`jni/twidget`) already builds the core as Nova alone. Telegram's own
+  Android 13.4.4 jni passes a backend and needs the Android line's headers; if the owner wants that call shape too, the
+  switch has to be rebuilt on `NovaContext` (a QuickJS context would be back in the core). Not done without the owner's OK.
+- The Nova memory-limit allowance (`4e9a284`, +3 MB for the bundle) lived in `nova_engine.cpp`; `NovaContext` here has its own
+  accounting, unchanged.
+- `README.md` of `packages/desktop`: the Android line's "The Nova engine (-DTW_NOVA=ON)" section describes the switch and
+  is left out; `docs/changes.md` keeps it under "Android line: the Nova engine in the C++ core (not taken as written)".
+
+### Nested QuickJS
+Stays klaipher/quickjs `2e9ba705`. It contains both upstream pins (`b526a817`, the macOS line's; `fbc91d85`, the Android
+line's), checked with `git merge-base --is-ancestor`. Nothing newer upstream, so no change to the quickjs manifest entry.
 
 ## Upstream now (merged 2026-12-04, 914a5012)
 

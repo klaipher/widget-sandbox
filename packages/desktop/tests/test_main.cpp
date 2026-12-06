@@ -836,6 +836,48 @@ TEST(stack_check_follows_the_calling_thread) {
     t.sync([&] { js.reset(); });
 }
 
+/// A thread of the reserve (JSThread::reserve, made ahead for a process that may not start threads later): the same
+/// stack and recursion depth as a thread of its own, and back in the reserve once its JSThread stops, for the next.
+#ifndef _WIN32
+TEST(a_reserved_thread_runs_a_jsthread_and_comes_back) {
+    auto waitFor = [](size_t count) {
+        for (int i = 0; i < 200 && JSThread::reserved() != count; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return JSThread::reserved();
+    };
+    size_t before = JSThread::reserved();
+    JSThread::reserve(2);
+    CHECK(waitFor(before + 2) == before + 2);
+    std::thread::id first;
+    {
+        JSThread t("reserved.a");
+        CHECK(JSThread::reserved() == before + 1);
+        first = t.sync([&] { return std::this_thread::get_id(); });
+        CHECK(first != std::this_thread::get_id());
+        double depth = t.sync([&] {
+            NovaContext js(size_t(16) << 20, JSThread::kJSStackLimit);
+            return js.evaluate(kDepthProbe, "t.js").number.value_or(-1);
+        });
+        CHECK(depth > 300);
+        std::promise<bool> fired;
+        t.after(0.01, [&] { fired.set_value(t.isCurrent()); });
+        auto f = fired.get_future();
+        CHECK(f.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        CHECK(f.get());
+    }
+    CHECK(waitFor(before + 2) == before + 2);
+    // Taken again: one of the two threads, the one that ran `reserved.a` among them.
+    {
+        JSThread a("reserved.b"), b("reserved.c");
+        CHECK(JSThread::reserved() == before);
+        auto ida = a.sync([] { return std::this_thread::get_id(); });
+        auto idb = b.sync([] { return std::this_thread::get_id(); });
+        CHECK(ida != idb);
+        CHECK(ida == first || idb == first);
+    }
+    CHECK(waitFor(before + 2) == before + 2);
+}
+#endif
+
 /// What a task `sync` waits for throws reaches the caller, from a task that returns nothing, one that returns a value and one that throws no std::exception, and the thread goes on with its queue (before, it left the task and the thread's loop ended the process).
 TEST(an_exception_from_a_sync_task_reaches_its_caller) {
     JSThread t("test.throws");
@@ -3157,6 +3199,21 @@ TEST(engine_create_and_teardown_churn) {
 }
 
 // ───────────── validator ─────────────
+
+/// A validator made ahead (TrustedValidator::prepare) is taken by the next validator of the same resources and behaves as one made on the spot; a second prepare while one waits does nothing, and one nothing took can be discarded.
+TEST(a_validator_made_ahead_is_taken_by_the_next_one) {
+    TrustedValidator::prepare(RES);
+    TrustedValidator::prepare(RES);
+    std::vector<std::pair<std::string, std::string>> diags;
+    TrustedValidator v("light", RES, [&](const std::string& k, const std::string& d) { diags.emplace_back(k, d); });
+    CHECK(v.nodeCount() >= 0);
+    CHECK(v.processOps("[]") == "[]");
+    for (auto& d : diags) CHECK_MSG(d.first != "validator-error" && d.first != "bundle-mismatch", d.second);
+    TrustedValidator::prepare(RES);
+    TrustedValidator::discardPrepared();
+    TrustedValidator w("dark", RES, [](const std::string&, const std::string&) {});
+    CHECK(w.processOps("[]") == "[]");
+}
 
 // ───────────── compiled bundles ─────────────
 

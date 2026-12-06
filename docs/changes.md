@@ -66,6 +66,89 @@ client's guide, with the commands and the numbers to send back, is `packages/qui
   imports).
   `WIDGET_SANDBOX_ENGINE=boxed swift test` runs the whole Swift suite with every widget engine boxed.
 - **Swift only, macOS only.** Kotlin, the C++ core and the web are untouched. iOS builds do not compile the target.
+
+## Threads started ahead (2026-11-24)
+
+- `twidget::JSThread::reserve(n)` starts `n` parked threads, and a `JSThread` made later takes one of them instead of
+  starting its own; it goes back to the reserve when that `JSThread` stops. `reserved()` is how many wait. For a
+  process that refuses to start threads once its sandbox is on (Telegram Android's engine process, its seccomp
+  filter): every thread its sessions use is started before. Without `reserve` nothing changes. A `JSThread` made
+  when none waits starts its own thread as before, and throws `std::system_error` if that fails.
+
+## Id lookups, unchanged writes and the validator's depth walk (2026-11-23)
+
+Costs that a widget paid on every frame, found on a widget that redraws its texts while a slider
+moves (Telegram Android, a Redmi Note 11: the script used up the CPU quota at a third of the display's rate).
+
+- `document.getElementById` keeps what it found. linkedom walks every node of the document and reads each
+  element's `id` for each call, so a lookup cost the whole document: in one of 170 nodes, 15 lookups took nine
+  times what 15 text writes did. What the lookups found is dropped, all of it, as soon as an element is inserted or
+  removed or an `id` is written (`domHooks.idsMoved`, called by the wrappers that see those, an Attr's `value` and
+  the methods that take an Attr node among them): an element given the id earlier in the tree is then the one
+  found, and no node of a subtree that left the document is held.
+- The sync of an element reads its attributes from linkedom's own chain of nodes instead of `attributes`, which
+  builds a list and a proxy over it for every call: most of what the sync of an element with nothing new cost.
+  What is synced, and when, is unchanged: an element written to is dirty and is synced, with whatever else was
+  written on it.
+- The in-place path of `textContent` (a string over the element's own text node) was never taken: the dirty
+  tracking asked the element for `firstElementChild`, which reads the text child through the exposure tracking and
+  marked it as handed to script, so every write replaced the node. It now reads the children past the tracking.
+  The text the node already has is not written again.
+- `className` set to the class the element already has (one token, many or none) changes nothing and is not passed
+  on, as one token already was; the token list must hold the same, so a class written past it (an Attr's `value`)
+  is still taken from a `className` written after.
+- The validator measures the document's nesting depth again only after a batch that inserted a node: the depth
+  grows by an insert alone, and the walk of the whole tree after every batch was most of what a small batch (a
+  frame of an animation, one text) cost it.
+
+An earlier form of this change (`bd1a606`, `efa0076`) kept an element out of the sync after such a text or class
+write. A style, or an attribute written through a kept Attr node, set on the same element in the same task was then
+never sent; it also answered a stale element for an id given through an Attr's `value`. Both are covered by
+`tests/unit/id-lookup.test.ts` now.
+
+Measured in the desktop core (QuickJS, an M-series Mac, CPU time of a task in a 170-node document): 15 lookups each
+followed by a write of the same text 787 µs → 65 µs, of a new text 888 µs → 135 µs with the validator's part of its
+batch 112 µs → 45 µs; eight writes of the same class 385 µs → 45 µs; five `style.transform` writes 247 µs → 47 µs
+and 95 µs → 32 µs. `tests/unit/id-lookup.test.ts` and the nesting cases of `strict-limits.test.ts`; the bundles are
+rebuilt (`sandbox-bundle` and `validator-bundle` with their `.qbc`).
+
+## Android line: the Nova engine in the C++ core (opt-in, 2026-11-15; not taken as written)
+
+Nanogram: this entry describes Telegram-Android 13.4.4's core (`8cc0758`), where `QuickJSContext` forwards to QuickJS or Nova. Our core is the desktop core of 914a5012, which runs on Nova alone (`NovaContext`, no engine switch, `quickjs_context.cpp` gone), so the switch, `WidgetHostOptions.engine`, `.validatorEngine`, `quickjsDefaultBackend()`, `quickjsAvailable()` and `-DTW_QUICKJS=OFF` do not exist here; a client that wants Nova alone has it by default (see NANOGRAM-CHANGES.md, "Merge of the Android line 8cc0758"). What follows is the upstream text.
+
+`QuickJSBackend::Nova` in `packages/desktop`: the widget's code and the validator's run on Nova (the nova-safe fork,
+a JavaScript engine in Rust whose engine crates forbid `unsafe`) instead of QuickJS, behind the same
+`QuickJSContext`. Opt-in per host (`WidgetHostOptions.engine`, `.validatorEngine`) or per process
+(`WIDGET_SANDBOX_ENGINE=nova`), and only in a build that links the library (`-DTW_NOVA=ON -DTW_NOVA_DIR=…`, or a
+client's own `TW_NOVA_ENGINE`); elsewhere such a host stops with `Engine fault`. QuickJS stays the default and
+nothing changes for a host that does not ask. The Swift package has had it since `macos/nova-engine`; the Kotlin
+glue and the web do not. What differs from QuickJS is listed in `packages/desktop/README.md`, "The Nova engine".
+64-bit targets only: nova_vm does not compile for 32-bit ones.
+
+## QuickJS `fbc91d8`, the Desktop engine fixes (2026-11-15)
+
+A QuickJS security update: the fork pin moves from `b526a81` to `fbc91d8`, the tip of the fork's
+`tdesktop-fixes` branch (Telegram Desktop's engine, 49 commits; `b526a81` is its ancestor, so this is a fast
+forward). Reported against Telegram Android 13.2.2 and widget-sandbox `1cde006` as memory corruption reachable
+from a widget's script, without a tap or a host call.
+
+- The bug: `OP_ret` (the return from a `finally` block) took its return address from the value stack without
+  checking that it was the one its `OP_gosub` pushed, so a script could resume its function inside the bytes of
+  an instruction's operand, for example a 32-bit constant. The opcodes found there run unchecked:
+  `get_loc`/`put_loc` with an index past the frame's locals read and write 16-byte slots outside it, and
+  `OP_call`'s cleanup and `get_var_ref` then work on what was written. `new super()`, which the parser accepted,
+  was one way to get the stack into that state. Below the sandbox, on every platform that compiles the fork.
+- The fix (all in the fork, Telegram Desktop's since `c8af6d2`): `OP_ret` checks that it returns to the address
+  its `OP_gosub` pushed (`08a83c9`), the parser refuses `new super()` (`db22ea7`), a function has at most 65536
+  scopes (`b163d1c`), direct eval with an empty argument scope stays in bounds (`d86b4b8`), the closure variable
+  limit is checked everywhere (`e9a41e4`), and about forty smaller memory-safety and interrupt fixes found by the
+  Desktop review (use-after-free, NULL dereferences on allocation failure, reference count overflows, interrupt
+  polling in long builtin loops). Each comes with a test in the fork's `tests/`.
+- The bundles, the `.qbc` files and the bytecode format are unchanged (no opcode, atom or `BC_VERSION` change).
+  The wasm dist is not rebuilt here.
+- Not part of it: the earlier report about 65536 captured variables in mapped arguments (Android 13.2.2's
+  `ca3594d`) was already fixed by `8f0d3b6`, which `b526a81` contains.
+
 ## Unreleased: the bot's profile page
 
 The framework side of the bot's profile page (`docs/sdk-v1.md` §2.17, §2.19, §5.15; `docs/decisions.md`, "The bot's
