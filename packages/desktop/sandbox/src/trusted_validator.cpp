@@ -11,7 +11,9 @@ namespace twidget {
 // `create(theme)`, the one step that is the widget's.
 struct TrustedValidator::Core {
     JSThread thread{"widget.validator"};
-    std::unique_ptr<NovaContext> js;
+    std::unique_ptr<QuickJSContext> js;
+    // The engine the context runs on: a validator takes a core made ahead only for the engine it was asked for.
+    QuickJSBackend backend = quickjsDefaultBackend();
     // The validator's thread only. Diagnostics from before a validator took the core wait in `early`.
     DiagSink onDiag;
     std::vector<std::pair<std::string, std::string>> early;
@@ -29,11 +31,16 @@ struct TrustedValidator::Core {
     }
 };
 
-std::unique_ptr<TrustedValidator::Core> TrustedValidator::makeCore(const std::shared_ptr<SandboxResources>& resources) {
+std::unique_ptr<TrustedValidator::Core> TrustedValidator::makeCore(const std::shared_ptr<SandboxResources>& resources, QuickJSBackend backend) {
     auto core = std::make_unique<Core>();
     Core* c = core.get();
+    c->backend = backend;
     c->thread.sync([&] {
-        c->js = std::make_unique<NovaContext>(size_t(256) << 20, JSThread::kJSStackLimit);
+        c->js = std::make_unique<QuickJSContext>(size_t(256) << 20, JSThread::kJSStackLimit, backend);
+        if (!c->js->available()) {
+            c->diag("engine", "validator: " + c->js->unavailableReason());
+            return;
+        }
         c->js->registerFunction("__diag", [c](const std::vector<std::string>& args) {
             std::string kind = args.empty() ? "" : args[0], detail = args.size() > 1 ? args[1] : "";
             if (kind == "limit") {
@@ -50,8 +57,18 @@ std::unique_ptr<TrustedValidator::Core> TrustedValidator::makeCore(const std::sh
             c->diag("bundle-mismatch", *refusal);
             return;
         }
-        c->js->evaluateBundle(resources->validatorBundle, "validator-bundle.js");
-        // Flatten the API into globals so NovaContext::call can reach it.
+        // Precompiled when shipped and matching the source, else the source (same rule as the engine).
+        bool fromBytecode = false;
+        if (!c->js->runsBytecode()) {
+            // Nova: from code compiled once per process (or from source when the bundle cannot be shared).
+            c->js->evaluateBundle(resources->validatorBundle, "validator-bundle.js");
+            fromBytecode = true;
+        } else if (!resources->validatorBytecode.empty()) {
+            try { c->js->evaluateBytecode(resources->validatorBytecode, resources->validatorBundle); fromBytecode = true; }
+            catch (const JSError& e) { c->diag("bytecode", std::string("validator-bundle.js: falling back to source — ") + e.what()); }
+        }
+        if (!fromBytecode) c->js->evaluate(resources->validatorBundle, "validator-bundle.js");
+        // Flatten the API into globals so QuickJSContext::call can reach it.
         c->js->evaluate(
             "globalThis.__v_processOps = (j) => __twValidator.processOps(j);"
             "globalThis.__v_validateQuery = (j) => __twValidator.validateQuery(j);"
@@ -79,15 +96,15 @@ std::unique_ptr<TrustedValidator::Core>& TrustedValidator::preparedCore() {
     return core;
 }
 
-void TrustedValidator::prepare(std::shared_ptr<SandboxResources> resources) {
+void TrustedValidator::prepare(std::shared_ptr<SandboxResources> resources, QuickJSBackend backend) {
     if (!resources) return;
     {
         std::lock_guard<std::mutex> l(preparedMutex);
-        if (preparedCore() && preparedFor.lock() == resources) return;
+        if (preparedCore() && preparedFor.lock() == resources && preparedCore()->backend == backend) return;
     }
     std::unique_ptr<Core> made;
     try {
-        made = makeCore(resources);
+        made = makeCore(resources, backend);
     } catch (...) {
         return; // the validator that would have taken it makes its own, and throws or reports as before
     }
@@ -106,20 +123,21 @@ void TrustedValidator::discardPrepared() {
     old = std::move(preparedCore());
 }
 
-TrustedValidator::TrustedValidator(const std::string& theme, std::shared_ptr<SandboxResources> resources, DiagSink onDiag) {
+TrustedValidator::TrustedValidator(const std::string& theme, std::shared_ptr<SandboxResources> resources, DiagSink onDiag, QuickJSBackend backend) {
     {
         std::lock_guard<std::mutex> l(preparedMutex);
-        if (preparedCore() && preparedFor.lock() == resources) core_ = std::move(preparedCore());
+        if (preparedCore() && preparedFor.lock() == resources && preparedCore()->backend == backend) core_ = std::move(preparedCore());
     }
-    if (!core_) core_ = makeCore(resources);
+    if (!core_) core_ = makeCore(resources, backend);
     core_->thread.sync([&] {
         core_->onDiag = std::move(onDiag);
         auto early = std::move(core_->early);
         core_->early.clear();
-        // No bundle (another release's): nothing to create, every call answers empty.
+        // No bundle (another release's, or an engine this build cannot provide): nothing to create, every call
+        // answers empty.
         bool unusable = false;
         for (const auto& [kind, detail] : early) {
-            unusable |= kind == "bundle-mismatch";
+            unusable |= kind == "bundle-mismatch" || kind == "engine";
             if (core_->onDiag) core_->onDiag(kind, detail);
         }
         if (!unusable) core_->js->call("__v_create", {theme});
@@ -146,9 +164,9 @@ void TrustedValidator::setCpuSink(CpuSink sink) {
 std::string TrustedValidator::metered(const char* name, const std::vector<std::string>& args) {
     return core_->thread.sync([&]() -> std::string {
         if (!core_->cpuSink) return str(name, args);
-        double t0 = NovaContext::threadCpuTime();
+        double t0 = QuickJSContext::threadCpuTime();
         std::string out = str(name, args);
-        core_->cpuSink((NovaContext::threadCpuTime() - t0) * 1000);
+        core_->cpuSink((QuickJSContext::threadCpuTime() - t0) * 1000);
         return out;
     });
 }

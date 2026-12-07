@@ -1,6 +1,6 @@
 # widget-sandbox (Nanogram fork) changelog
 
-Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merged 2026-12-04; before it v0.6.5, merged 2026-11-14, and the v0.6.3 line). Newest first.
+Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merged 2026-12-04) plus d010eb0c (telegram-macos 13.4.0's pin) and 8cc07581 (Telegram-Android 13.4.4's pin), both merged 2026-12-07; before them v0.6.5, merged 2026-11-14, and the v0.6.3 line. Newest first.
 
 ## Unreleased
 
@@ -9,12 +9,28 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
   `.safeArea(_:)`, `.wire(outcome:)`, `.outcome(answered:result:failure:)`; `encode(config:)`, `decodeConfig`, `encode/decodeSafeArea`,
   `encode/decode(data:)`, `encode/decodeOutcome` are gone), prepared widget callbacks through host policy
   (`SandboxRemoteClient.remotePreparedBridge/Wallet/Storage`), the DEBUG-only parse probe.
+- Desktop core: the engine switch of Telegram-Android 13.4.4 (`8cc07581`) is back on top of the macOS line's Nova core, so one commit
+  lets both upstream lines compile unchanged (Telegram's `jni/twidget/twidget-bridge.cpp` and `twidget.cmake` build as they ship;
+  checked with the NDK's clang++ for aarch64 Android with `TW_NOVA_ENGINE=1 TW_NO_QUICKJS=1`: 0 errors on every
+  `packages/desktop/sandbox/src/*.cpp` and on the bridge). `QuickJSContext` / `QuickJSBackend {Native, Nova}` (`quickjs_context.h`,
+  `quickjs_context.cpp`, `quickjs_engine.h`, `nova_engine.cpp` as a thin engine over `NovaContext`, `engine_backend.cpp`),
+  `quickjsDefaultBackend()`, `quickjsAvailable()`, `novaAvailable()`, `novaDescription()`, `WidgetHostOptions.engine` / `.validatorEngine`,
+  the `backend` parameter of `SandboxEngine`, `SandboxEngine::make`, `TrustedValidator` and `TrustedValidator::prepare`, the
+  `engine` diagnostic and `Engine fault: …` death, `-DTW_NOVA` / `-DTW_QUICKJS` (here Nova on, QuickJS off by default), the shipped desktop
+  `.qbc` again (`build-native-bundles.ts`, `SandboxResources::sandboxBytecode`). `NovaContext` keeps the macOS line's design and now
+  gives the engine the widget's limit plus 3 MB for the bundle (as `4e9a284` and the Swift `NovaEngine` do). `fcb001d`'s desktop side
+  (the bot's profile page: `WidgetSafeArea`, `surface::`, `WidgetHostOptions.safeArea` / `.viewportHeight`, `setSafeArea`,
+  `setViewportHeight`, the `surface` and `deviceSafeArea` renderer messages) ported onto the macOS line's split (in process; the remote wire
+  carries the content layer alone, as Swift's does). `docs/changes.md` is `8cc07581`'s text again. Checks on the host (macOS, Apple clang, Nova
+  a0d05eaa from the Mac's deps, built with plain clang++ at -O0, no cmake): `twidget-tests` of `test_main.cpp` 106 tests on Nova, 0 failures but
+  `cpu_quota_throttles_greedy_timer`, which fails the same on 914a5012's tree at -O0 (timing); with quickjs-ng linked in, default and
+  `WIDGET_SANDBOX_ENGINE=nova`, the same; the other test files compile (`-fsyntax-only`); `shipped-bundles` passes for ios, android and desktop.
 - Merged Telegram's Android line `8cc07581` (`android/shim-review-fixes`, Telegram-Android 13.4.4): the id-lookup cache, unchanged-write and
   depth-walk fixes of the sandbox shim and validator; `JSThread::reserve`; `TrustedValidator::prepare`. Conflicts (all in
-  `packages/desktop` and the generated bundles) were resolved in favour of the macOS line's Nova-only core, with the Android line's
-  two features ported onto it; the engine switch (`QuickJSBackend`) was not taken (see NANOGRAM-CHANGES.md). Bundles rebuilt.
-  Checks: core unit tests as on 204de74 (the failures left are the same environment ones: Chromium, the wasm dist and the quickjs-box
-  pin), freshness of the shipped bundles now passing; `clang++ -fsyntax-only` on the changed C++ files. No C++ or Swift build.
+  `packages/desktop` and the generated bundles) were first resolved in favour of the macOS line's Nova core with the Android line's two features
+  ported onto it; the engine switch followed in the entry above. Bundles rebuilt. Checks: core unit tests as on 204de74 (the failures left are
+  the same environment ones: Chromium, the wasm dist and the quickjs-box pin), freshness of the shipped bundles passing. No C++ or Swift build
+  through the apps.
 
 - Merged Telegram's widget-sandbox 914a5012 (`macos/release-283556`, the pin of telegram-macos 13.3.0; merge 3f32d2c). What it brings, by platform:
   - Swift package: the engines leave the `WidgetSandbox` library. Nova (a JavaScript engine in Rust) is `WidgetSandboxNova` (binary target `NovaEngineFFI`, `packages/nova-engine/NovaEngineFFI.xcframework`, built by the app, not committed; `registerNovaEngine()`, `QuickJSBackend.useNovaEverywhere()`), native and boxed QuickJS are `WidgetSandboxQuickJS` (`registerQuickJSEngines()`, with the `.qbc` bytecode), the JS bundles are `WidgetSandboxResources`; `CQuickJSBox` is QuickJS in a wasm2c box. New in `WidgetSandbox`: `MainTimeMeter` (main-thread time per widget and a service breaker), `WidgetNativeWatchdog`, `RemoteCallbackBudget`, `WidgetValidator` (validators in another process), parsed-message renderers, per-task script limits, pending promise jobs that go on, nested timers clamped to 4 ms, idle tasks kept off the remote wire, the profile surface across XPC. The bundles moved from `Sources/WidgetSandbox/WidgetJS/` to `Sources/WidgetSandboxResources/WidgetJS/` (`.js`) and `Sources/WidgetSandboxQuickJS/WidgetJS/` (`.qbc`).

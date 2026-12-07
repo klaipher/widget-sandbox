@@ -84,8 +84,7 @@ struct WidgetViewer {
 };
 
 /// Where the widget is shown (docs/sdk-v1.md §2.19), fixed for the host's life: a bubble in a chat (the default) or the
-/// bot's profile page, full screen. `TelegramWidget.surface` in the widget; the geometry is `tables.surfaces` in
-/// packages/core/profile.json (this desktop core carries the type for its clients, not the geometry).
+/// bot's profile page, full screen. `TelegramWidget.surface` in the widget; the geometry is `surface::` in sandbox_engine.h.
 enum class WidgetSurface { Message, Profile };
 
 /// The wire name: "message" | "profile".

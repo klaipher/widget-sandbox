@@ -1,44 +1,17 @@
-// Thin C++ wrapper over the Nova engine (TelegramMessenger/nova-safe) through the C interface of its nova_embed_ffi crate (nova_engine.h): one engine, one realm, string-based host functions; scripts, arguments and results cross as copies, and all methods must be called from the JSThread that owns the context.
+// Thin C++ wrapper over the Nova engine (TelegramMessenger/nova-safe) through the C interface of its nova_embed_ffi crate (nova_engine.h): one engine, one realm, string-based host functions; scripts, arguments and results cross as copies, and all methods must be called from the JSThread that owns the context. It is the Nova engine behind `QuickJSContext` (nova_engine.cpp); the types it shares with that facade (JSError, HostReturn, JSResult) are declared in quickjs_context.h. Compiled only into builds that link the library (TW_NOVA_ENGINE).
 #pragma once
+
+#include "twidget/quickjs_context.h"
 
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 struct nova_engine;
 
 namespace twidget {
-
-class JSError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-/// Value returned by a host function into the sandbox.
-struct HostReturn {
-    enum class Kind { Undefined, Null, String, Number, ArrayBuffer, RangeError };
-    Kind kind = Kind::Undefined;
-    std::string str;
-    double num = 0;
-    std::vector<uint8_t> bytes;
-
-    static HostReturn undefined() { return {}; }
-    static HostReturn null() { HostReturn r; r.kind = Kind::Null; return r; }
-    static HostReturn string(std::string s) { HostReturn r; r.kind = Kind::String; r.str = std::move(s); return r; }
-    static HostReturn number(double d) { HostReturn r; r.kind = Kind::Number; r.num = d; return r; }
-    static HostReturn arrayBuffer(std::vector<uint8_t> b) { HostReturn r; r.kind = Kind::ArrayBuffer; r.bytes = std::move(b); return r; }
-    static HostReturn rangeError(std::string message) { HostReturn r; r.kind = Kind::RangeError; r.str = std::move(message); return r; }
-};
-
-/// Result of calling a sandbox function from the host: string, number or nothing.
-struct JSResult {
-    std::optional<std::string> string;
-    std::optional<double> number;
-};
 
 class NovaContext {
 public:

@@ -14,7 +14,7 @@
 #include "twidget/cpu_budget.h"
 #include "twidget/intl.h"
 #include "twidget/js_thread.h"
-#include "twidget/nova_context.h"
+#include "twidget/quickjs_context.h"
 #include "twidget/resources.h"
 #include "twidget/sdk_policy.h"
 
@@ -36,12 +36,43 @@ namespace twidget {
 /// (or `cornerLeft` in a right-to-left interface: a physical side) the width of the corner the time takes in it; with a
 /// caption everything is 0 (the time is in the caption's line). The widget sees it as `env(safe-area-inset-*)`, the
 /// `--tg-content-safe-area-*` variables and `TelegramWidget.contentSafeAreaInset`. Passed as given: the renderer core
-/// and the shim keep an inset of 0–64 and a corner of 0–200, anything else is 0.
+/// and the shim keep an inset of 0–64 and a corner of 0–200 in a bubble, and on a profile page any finite inset ≥ 0
+/// with the corners 0; anything else is 0.
 struct WidgetContentSafeArea {
     double top = 0, right = 0, bottom = 0, left = 0, cornerLeft = 0, cornerRight = 0;
     /// The TS `ContentSafeArea` shape; a value that is not finite is 0 (JSON has no NaN).
     Json json() const;
 };
+
+/// The device's edges over the widget, in CSS px (docs/sdk-v1.md §2.17): on a profile page the status bar and the cutout
+/// (`top`), the home indicator or the navigation bar (`bottom`), the sides in landscape. The widget sees it as
+/// `env(safe-area-inset-*)` (the sum with `WidgetContentSafeArea`), the `--tg-safe-area-inset-*` variables and
+/// `TelegramWidget.safeAreaInset`. Passed as given: the renderer core and the shim keep any finite value ≥ 0 on a page
+/// (NaN, infinite and negative are 0), and everything is 0 in a bubble.
+struct WidgetSafeArea {
+    double top = 0, right = 0, bottom = 0, left = 0;
+    /// The TS `SafeAreaInset` shape; a value that is not finite is 0 (JSON has no NaN).
+    Json json() const;
+};
+
+/// The geometry of each place, profile.json's `tables.surfaces`: a bubble is 50–600 high and its resize anchor moves it,
+/// a page is at least its viewport and at most `kPageMaxHeight` and never moves.
+namespace surface {
+/// The least height of either place, in CSS px.
+constexpr double kMinHeight = 50;
+/// A bubble's greatest height, in CSS px.
+constexpr double kMessageMaxHeight = 600;
+/// A profile page's greatest height, in CSS px. Provisional: the page ceiling waits for the clients' measurements.
+constexpr double kPageMaxHeight = 4000;
+/// Whether the widget's `setResizeAnchor` moves anything here: a bubble keeps the anchored edge, a page never moves.
+inline bool keepsResizeAnchor(WidgetSurface s) { return s == WidgetSurface::Message; }
+/// A profile page's viewport as the glue passes it on: finite, in 1…the page ceiling, two decimals; anything else, and
+/// every bubble, is 0 (no `--tg-viewport-height`).
+double checkViewportHeight(WidgetSurface s, double height);
+/// The height the client lays the widget out at: a bubble's content in [50, 600], a page's at least its viewport (and
+/// 50), at most the page ceiling.
+double height(WidgetSurface s, double content, double viewport);
+} // namespace surface
 
 /// The client's own `<button>` (docs/sdk-v1.md §2.4); every field optional, the template's defaults stand
 /// for the rest. Passed to the renderer as given: the renderer core keeps only values that match their
@@ -114,6 +145,8 @@ struct SandboxConfig {
     std::string locale = std::string(sdk::DEFAULT_LOCALE);
     /// What the client draws over the widget at boot (docs/sdk-v1.md §2.17); later changes go through `contentSafeArea`.
     WidgetContentSafeArea contentSafeArea;
+    /// The device's edges over the widget at boot (docs/sdk-v1.md §2.17), 0 in a bubble whatever is passed; later changes go through `safeArea`.
+    WidgetSafeArea safeArea;
     /// Web Storage of this message as the client keeps it; an area over the quota drops the whole
     /// preload (diagnostic `storage-rejected`, the widget starts empty).
     WidgetStorage storage;
@@ -301,8 +334,9 @@ using SandboxRemoteChannelFactory = std::function<std::shared_ptr<SandboxRemoteC
 class SandboxEngine {
 public:
     /// An engine with its own runtime, on a thread named `widget.sandbox`. Throws std::system_error when that thread cannot start (JSThread). The widget runs only after `start()`.
+    /// `backend` decides which engine runs the widget's code, for the engine's whole life (QuickJSBackend). The default follows the build and the environment (quickjsDefaultBackend). One this build cannot provide kills the widget at its first task (`Engine fault: …`): nothing runs on another engine in its place.
     SandboxEngine(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources,
-                  std::shared_ptr<IntlProvider> intl = nullptr);
+                  std::shared_ptr<IntlProvider> intl = nullptr, QuickJSBackend backend = quickjsDefaultBackend());
     /// A client-mode engine (remote_engine.h): no runtime here, the widget runs behind `remote`, attached now, and its dispatch thread is named `widget.client`; a null channel gives an engine that died ("the widget engine process ended").
     SandboxEngine(std::string html, SandboxConfig config, std::shared_ptr<SandboxRemoteChannel> remote, std::shared_ptr<IntlProvider> intl = nullptr);
     /// Stops the thread (outstanding delegate calls finish first), then closes a client-mode engine's channel, a hosted client's waiting platform request answered none before it (and every later one at once). Safe from any thread but the engine's.
@@ -311,7 +345,8 @@ public:
     SandboxEngine& operator=(const SandboxEngine&) = delete;
 
     /// The engine a host builds: a client-mode one over the factory's channel once a host set one (also when it gives none), else in a build without NDEBUG with `TW_ENGINE_LOOPBACK=1` one over the in-process loopback, else one with its own runtime.
-    static std::unique_ptr<SandboxEngine> make(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl = nullptr);
+    static std::unique_ptr<SandboxEngine> make(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl = nullptr,
+                                               QuickJSBackend backend = quickjsDefaultBackend());
     /// For every later `make`, which calls it on its own thread; an empty one (the default) keeps engines in process.
     static void setRemoteChannelFactory(SandboxRemoteChannelFactory factory);
     /// Whether a host set a non-empty factory (`setRemoteChannelFactory`), from any thread.
@@ -352,6 +387,11 @@ public:
     /// What the client draws over the widget changed (docs/sdk-v1.md §2.17): `TelegramWidget.contentSafeAreaInset` and
     /// `contentSafeAreaChanged` in one task; the shim checks the values. Before boot it only replaces the config's.
     void contentSafeArea(const WidgetContentSafeArea& area);
+    /// The device's edges over the widget changed (docs/sdk-v1.md §2.17): `TelegramWidget.safeAreaInset` and
+    /// `safeAreaChanged` in one task; the shim checks the values against the place (0 in a bubble). Before boot it only
+    /// replaces the config's. A client-mode engine takes it as nothing: the remote protocol carries the content layer
+    /// alone (the same as the Swift RemoteEngine), the device layer reaches the renderer through WidgetHost.
+    void safeArea(const WidgetSafeArea& area);
     /// The host knows whether the widget is on screen; the sandbox does not.
     void setVisible(bool visible);
     /// The renderer's primary press began / ended (pointerdown; pointerup or pointercancel), trusted input only, never the
@@ -426,7 +466,8 @@ private:
     };
 
     /// Both public constructors: the same engine on a thread named `threadName`.
-    SandboxEngine(std::string threadName, std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl);
+    /// `backend` is read only by an engine with its own runtime; a client-mode engine's is `Native`, never used.
+    SandboxEngine(std::string threadName, std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl, QuickJSBackend backend);
     /// `hostedClient`'s: a tag rather than an overload, as a channel derived from `SandboxHostedChannel` converts to both channel pointers and the public client constructor's call would be ambiguous.
     struct HostedTag {};
     SandboxEngine(HostedTag, std::string html, SandboxConfig config, std::shared_ptr<SandboxHostedChannel> hosted, std::shared_ptr<IntlProvider> intl,
@@ -443,6 +484,7 @@ private:
     void inProcessResize(const std::string& entriesJson);
     void inProcessTheme(const std::string& colorScheme, const std::map<std::string, std::string>& themeParams);
     void inProcessContentSafeArea(const WidgetContentSafeArea& area);
+    void inProcessSafeArea(const WidgetSafeArea& area);
     void inProcessSetData(const WidgetData& data);
     void inProcessSetVisible(bool visible);
     std::string inProcessProbe(const std::string& code);
@@ -459,6 +501,7 @@ private:
         void (SandboxEngine::*resize)(const std::string& entriesJson);
         void (SandboxEngine::*theme)(const std::string& colorScheme, const std::map<std::string, std::string>& themeParams);
         void (SandboxEngine::*contentSafeArea)(const WidgetContentSafeArea& area);
+        void (SandboxEngine::*safeArea)(const WidgetSafeArea& area);
         void (SandboxEngine::*setData)(const WidgetData& data);
         void (SandboxEngine::*setVisible)(bool visible);
         std::string (SandboxEngine::*probe)(const std::string& code);
@@ -499,8 +542,8 @@ private:
     std::optional<std::string> callTw(const std::string& kind, const std::string& arg);
     void settle();
     void evalScript(const std::string& code, const std::string& filename, bool asModule = false);
-    /// One of our own bundles, from code compiled once per process when it can be shared, else from the source. Returns "compiled", "source" or "failed" for the diag.
-    std::string evalBundle(const std::string& source, const std::string& filename);
+    /// One of our own bundles: on Nova from code compiled once per process when it can be shared, on native QuickJS the precompiled `.qbc` when shipped and matching the source; else from the source. Returns "compiled", "bytecode", "source" or "failed" for the diag.
+    std::string evalBundle(const std::string& source, const std::vector<uint8_t>& bytecode, const std::string& filename);
     void pumpScripts();
     void resetDeadline();
     void task(const std::string& kind, double sliceMs, const std::function<void()>& body);
@@ -517,7 +560,9 @@ private:
     std::shared_ptr<SandboxResources> resources_;
     std::shared_ptr<IntlProvider> intl_;
     /// The widget's runtime from `boot` until `release` or the destructor; `boot` sets the deleter with it (none before), so only sandbox_engine.cpp names the context's destructor.
-    std::unique_ptr<NovaContext, void (*)(NovaContext*)> js_{nullptr, nullptr};
+    std::unique_ptr<QuickJSContext, void (*)(QuickJSContext*)> js_{nullptr, nullptr};
+    /// The engine the runtime runs on, fixed at construction (`QuickJSBackend`).
+    QuickJSBackend backend_ = QuickJSBackend::Native;
     bool dead_ = false;
     bool started_ = false;
     SandboxStats stats_;

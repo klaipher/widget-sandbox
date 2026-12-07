@@ -67,7 +67,7 @@ client's guide, with the commands and the numbers to send back, is `packages/qui
   `WIDGET_SANDBOX_ENGINE=boxed swift test` runs the whole Swift suite with every widget engine boxed.
 - **Swift only, macOS only.** Kotlin, the C++ core and the web are untouched. iOS builds do not compile the target.
 
-## Threads started ahead (2026-11-24)
+## Unreleased: threads started ahead (2026-11-24)
 
 - `twidget::JSThread::reserve(n)` starts `n` parked threads, and a `JSThread` made later takes one of them instead of
   starting its own; it goes back to the reserve when that `JSThread` stops. `reserved()` is how many wait. For a
@@ -75,7 +75,7 @@ client's guide, with the commands and the numbers to send back, is `packages/qui
   filter): every thread its sessions use is started before. Without `reserve` nothing changes. A `JSThread` made
   when none waits starts its own thread as before, and throws `std::system_error` if that fails.
 
-## Id lookups, unchanged writes and the validator's depth walk (2026-11-23)
+## Unreleased: id lookups, unchanged writes and the validator's depth walk (2026-11-23)
 
 Costs that a widget paid on every frame, found on a widget that redraws its texts while a slider
 moves (Telegram Android, a Redmi Note 11: the script used up the CPU quota at a third of the display's rate).
@@ -112,9 +112,7 @@ batch 112 µs → 45 µs; eight writes of the same class 385 µs → 45 µs; fiv
 and 95 µs → 32 µs. `tests/unit/id-lookup.test.ts` and the nesting cases of `strict-limits.test.ts`; the bundles are
 rebuilt (`sandbox-bundle` and `validator-bundle` with their `.qbc`).
 
-## Android line: the Nova engine in the C++ core (opt-in, 2026-11-15; not taken as written)
-
-Nanogram: this entry describes Telegram-Android 13.4.4's core (`8cc0758`), where `QuickJSContext` forwards to QuickJS or Nova. Our core is the desktop core of 914a5012, which runs on Nova alone (`NovaContext`, no engine switch, `quickjs_context.cpp` gone), so the switch, `WidgetHostOptions.engine`, `.validatorEngine`, `quickjsDefaultBackend()`, `quickjsAvailable()` and `-DTW_QUICKJS=OFF` do not exist here; a client that wants Nova alone has it by default (see NANOGRAM-CHANGES.md, "Merge of the Android line 8cc0758"). What follows is the upstream text.
+## Unreleased: the Nova engine in the C++ core (opt-in, 2026-11-15)
 
 `QuickJSBackend::Nova` in `packages/desktop`: the widget's code and the validator's run on Nova (the nova-safe fork,
 a JavaScript engine in Rust whose engine crates forbid `unsafe`) instead of QuickJS, behind the same
@@ -125,7 +123,7 @@ nothing changes for a host that does not ask. The Swift package has had it since
 glue and the web do not. What differs from QuickJS is listed in `packages/desktop/README.md`, "The Nova engine".
 64-bit targets only: nova_vm does not compile for 32-bit ones.
 
-## QuickJS `fbc91d8`, the Desktop engine fixes (2026-11-15)
+## Unreleased: QuickJS `fbc91d8`, the Desktop engine fixes (2026-11-15)
 
 A QuickJS security update: the fork pin moves from `b526a81` to `fbc91d8`, the tip of the fork's
 `tdesktop-fixes` branch (Telegram Desktop's engine, 49 commits; `b526a81` is its ancestor, so this is a fast

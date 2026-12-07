@@ -66,6 +66,14 @@ struct WidgetHostOptions {
     /// the message time at the bottom and its corner; zero (the default) with a caption below it. Pass it here, before the first
     /// render, so the first height already has the band; later only with the bubble's layout (`setContentSafeArea`).
     WidgetContentSafeArea contentSafeArea;
+    /// The device's edges over the widget (docs/sdk-v1.md §2.17): on a profile page (`context.surface`) the status bar and
+    /// the cutout, the home indicator, the sides in landscape; ignored (0) in a bubble. Pass it here, before the first
+    /// render; later only with the screen's layout (`setSafeArea`), never per frame. On a page `contentSafeArea` is the
+    /// native header over the top and the Start / Open App button over the bottom, measured inside this one.
+    WidgetSafeArea safeArea;
+    /// On a profile page: the widget's whole area edge to edge, in CSS px (the screen under the native header and button
+    /// included): `--tg-viewport-height`, and the page is never shorter. Ignored in a bubble. Later: `setViewportHeight`.
+    double viewportHeight = 0;
     /// Web Storage of this message as the client keeps it (docs/sdk-v1.md §5.4); an area over the
     /// 4 KB quota drops the whole preload (diagnostic `storage-rejected`, the widget starts empty).
     WidgetStorage storage;
@@ -77,6 +85,15 @@ struct WidgetHostOptions {
     /// inline result not sent yet (§2.16): no input (the renderer's events and gesture claims are dropped), only
     /// `ready` and `setResizeAnchor` (`preview-blocked` for the rest), no storage preload or commits.
     WidgetContext context;
+    /// Which engine runs the widget's code (QuickJSBackend): the build's default (`quickjsDefaultBackend`: native QuickJS
+    /// unless `WIDGET_SANDBOX_ENGINE=nova` is in the environment or the build has no QuickJS, as the macOS line's and
+    /// Android's have not). One this build cannot provide stops the widget at its first task (diagnostic `engine`, the
+    /// reason `Engine fault: …`), it never falls back to another. A widget whose engine runs in another process
+    /// (`SandboxEngine::setRemoteChannelFactory`) runs on that process's engine.
+    QuickJSBackend engine = quickjsDefaultBackend();
+    /// The engine the validator's own (trusted) code runs on, the same choices; one this build cannot provide leaves the
+    /// validator without a bundle (diagnostic `engine`) and nothing reaches the renderer.
+    QuickJSBackend validatorEngine = quickjsDefaultBackend();
 };
 
 struct WidgetDiagnostics {
@@ -237,6 +254,13 @@ public:
     /// added or removed by an edit, an "edited" mark that widens the time. The renderer gets the root variables and the
     /// widget `contentSafeAreaInset` and `contentSafeAreaChanged`, from this one call; never per frame.
     void setContentSafeArea(const WidgetContentSafeArea& area);
+    /// The device's edges over the widget changed with the screen's layout (docs/sdk-v1.md §2.17): a rotation, a window
+    /// resized. The renderer gets the `--tg-safe-area-inset-*` variables and the widget `safeAreaInset` and
+    /// `safeAreaChanged`, from this one call; never per frame. Always 0 in a bubble.
+    void setSafeArea(const WidgetSafeArea& area);
+    /// A profile page's viewport changed with the screen's layout: `--tg-viewport-height`, and the page's least height.
+    /// Ignored in a bubble.
+    void setViewportHeight(double height);
     /// A DOM event for the widget that did not come from the renderer (the harness's `--events`); nothing in hosted mode, whose input is the engine process's renderer's.
     void event(const std::string& json);
     /// Trusted diagnostic code evaluated in the widget context (tests / harness only).
@@ -440,6 +464,10 @@ private:
     std::string themeMessage() const;
     /// `{"type":"safeArea","inset":{…}}` (docs/sdk-v1.md §3.4).
     static std::string safeAreaMessage(const WidgetContentSafeArea& area);
+    /// `{"type":"deviceSafeArea","inset":{…}}` (docs/sdk-v1.md §3.4).
+    static std::string deviceSafeAreaMessage(const WidgetSafeArea& area);
+    /// `{"type":"surface","surface","viewportHeight"}` (docs/sdk-v1.md §3.4), sent before both safe-area layers.
+    std::string surfaceMessage() const;
     void resolveQuery(const std::string& json, std::optional<std::vector<uint8_t>> binary);
     void diag(const std::string& kind, const std::string& detail);
     void changed();
@@ -454,7 +482,7 @@ private:
     template <class F>
     auto validated(SandboxEngine& engine, F validate);
 
-    /// The local mode's halves of the calls both modes take (widget_host_local.cpp), each run from its call (widget_host.cpp) through `glue_`: the six render calls whole, then `start()`'s and `setTheme`'s past the hosted branch, `setContentSafeArea`'s renderer message, `onLoaded`'s validator mark (engine thread) and render acknowledgement (host thread), `onDied`'s once the death is recorded, `destroy()`'s before the engine stops and its renderer's end on the host thread.
+    /// The local mode's halves of the calls both modes take (widget_host_local.cpp), each run from its call (widget_host.cpp) through `glue_`: the six render calls whole, then `start()`'s and `setTheme`'s past the hosted branch, `setContentSafeArea`'s, `setSafeArea`'s and `setViewportHeight`'s renderer messages, `onLoaded`'s validator mark (engine thread) and render acknowledgement (host thread), `onDied`'s once the death is recorded, `destroy()`'s before the engine stops and its renderer's end on the host thread.
     void localOps(SandboxEngine& engine, const std::string& json);
     QueryAnswer localQuery(SandboxEngine& engine, const std::string& json);
     void localListen(SandboxEngine& engine, const std::string& json);
@@ -464,6 +492,8 @@ private:
     void localStart();
     void localSetTheme();
     void localSafeArea(const WidgetContentSafeArea& area);
+    void localDeviceSafeArea(const WidgetSafeArea& area);
+    void localViewportHeight(double height);
     void localLoaded();
     void localRenderAck();
     void localDied(const std::string& effective);
@@ -480,6 +510,8 @@ private:
         void (WidgetHost::*start)();
         void (WidgetHost::*setTheme)();
         void (WidgetHost::*safeArea)(const WidgetContentSafeArea& area);
+        void (WidgetHost::*deviceSafeArea)(const WidgetSafeArea& area);
+        void (WidgetHost::*viewportHeight)(double height);
         void (WidgetHost::*loaded)();
         void (WidgetHost::*renderAck)();
         void (WidgetHost::*died)(const std::string& effective);
@@ -533,6 +565,8 @@ private:
     /// Set once, when the engine's message passed those bounds: nothing the engine sends afterwards has an effect.
     bool engineCut_ = false;
     double viewportW_, viewportH_, viewportDpr_;
+    /// A profile page's checked viewport (0 in a bubble), `setViewportHeight`; host thread.
+    double pageViewport_ = 0;
     int qid_ = 0;
     int opsSent_ = 0;
     int tasksAtError_ = 0;

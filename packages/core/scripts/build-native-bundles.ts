@@ -81,10 +81,11 @@ await emit('validator-bundle.js', validatorBuildOptions(pkgRoot));
 // a web view and has none). The compiler is built from the vendored quickjs-ng, so the bytecode
 // always matches the engine the apps link; each blob carries the source's length and hash and is
 // refused at load time if the .js next to it changed (see qjs_shim.h).
-// The desktop core runs the Nova engine, which compiles the bundles once per process and takes no bytecode.
+// The desktop core ships the .qbc next to the .js, as Telegram's 13.4 desktop core does: its native QuickJS backend runs
+// them and its Nova backend compiles the source once per process and takes no bytecode.
 // On the Swift package the bytecode belongs to the WidgetSandboxQuickJS target, never to the WidgetSandbox bundle an
 // app ships (Package.swift).
-if (targetName !== 'desktop') {
+{
   const qjsc = buildQjsc();
   const bytecodeDir = 'bytecode' in target ? bytecodeOutDir ?? path.join(root, target.bytecode) : res;
   fs.mkdirSync(bytecodeDir, { recursive: true });

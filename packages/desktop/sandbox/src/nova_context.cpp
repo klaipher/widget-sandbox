@@ -1,5 +1,7 @@
 #include "twidget/nova_context.h"
 
+#ifdef TW_NOVA_ENGINE
+
 #include "steady_clock.h"
 #include "twidget/engine_platform.h"
 
@@ -18,6 +20,9 @@ namespace twidget {
 namespace {
 
 constexpr size_t kMaxCompiledPerBundle = 4;
+
+/// What Nova holds with our bundle evaluated and nothing of a widget's yet, on top of what QuickJS does (4.7-5.2 MB against 1.9-2.0 MB on arm64; what a widget then adds costs the same on both). Nova counts every byte its allocations hold (nova_engine.h), and the limit is for what a widget builds, so the engine gets this difference on top; no limit stays no limit. The same 3 MB as the Swift NovaEngine and the Android line's nova_engine.cpp.
+constexpr size_t kBundleOverheadBytes = size_t(3) << 20;
 
 const uint8_t* bytesOf(const std::string& s) { return reinterpret_cast<const uint8_t*>(s.data()); }
 
@@ -178,7 +183,7 @@ NovaContext::NovaContext(size_t memoryLimitBytes, size_t maxStackBytes) : memory
     constexpr uint32_t limits = NOVA_LIMIT_INTERRUPT | NOVA_LIMIT_HEAP | NOVA_LIMIT_STACK;
     if ((nova_embed_limits() & limits) != limits) throw JSError("this build of the Nova engine does not enforce its limits");
     nova_result error{};
-    engine_ = nova_engine_new(memoryLimitBytes, maxStackBytes / 4 * 3, &NovaTrampoline::call, &NovaTrampoline::interrupt, this, &error);
+    engine_ = nova_engine_new(memoryLimitBytes == 0 ? 0 : memoryLimitBytes + kBundleOverheadBytes, maxStackBytes / 4 * 3, &NovaTrampoline::call, &NovaTrampoline::interrupt, this, &error);
     const std::string why = textOf(error);
     nova_result_free(&error);
     if (!engine_) throw JSError(why.empty() ? "the Nova engine could not be created" : why);
@@ -325,3 +330,5 @@ bool NovaContext::executePendingJob(const std::function<void(const JSError&)>& o
 }
 
 } // namespace twidget
+
+#endif // TW_NOVA_ENGINE

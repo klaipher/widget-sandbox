@@ -76,7 +76,7 @@ static int countCanvasCommands(const std::string& json) {
 static std::string truncate(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(0, n); }
 
 /// `js_`'s deleter, which `boot` sets with the context: only this source frees one.
-static void freeContext(NovaContext* js) { delete js; }
+static void freeContext(QuickJSContext* js) { delete js; }
 
 namespace {
 
@@ -103,21 +103,23 @@ constinit const SandboxEngine::InProcess SandboxEngine::kInProcess = {
     &SandboxEngine::inProcessResize,
     &SandboxEngine::inProcessTheme,
     &SandboxEngine::inProcessContentSafeArea,
+    &SandboxEngine::inProcessSafeArea,
     &SandboxEngine::inProcessSetData,
     &SandboxEngine::inProcessSetVisible,
     &SandboxEngine::inProcessProbe,
     &SandboxEngine::inProcessChargeValidator,
 };
 
-SandboxEngine::SandboxEngine(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl)
-    : SandboxEngine("widget.sandbox", std::move(html), std::move(config), std::move(resources), std::move(intl)) {
+SandboxEngine::SandboxEngine(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl, QuickJSBackend backend)
+    : SandboxEngine("widget.sandbox", std::move(html), std::move(config), std::move(resources), std::move(intl), backend) {
     // Only this constructor reaches the in-process halves and gives the runtime its two windows, from the caller's numbers (the delegated constructor changes only the config's context).
     inProcess_ = &kInProcess;
     budget_.emplace(config_.cpuLimitMs, config_.cpuQuotaMs, config_.cpuQuotaWindowMs, config_.cpuKillAfterMs);
     mainBudget_.emplace(config_.cpuLimitMs, config_.mainThreadQuotaMs, config_.cpuQuotaWindowMs, 0);
 }
 
-std::unique_ptr<SandboxEngine> SandboxEngine::make(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl) {
+std::unique_ptr<SandboxEngine> SandboxEngine::make(std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl,
+                                                      QuickJSBackend backend) {
     SandboxRemoteChannelFactory factory;
     {
         FactorySlot& slot = factorySlot();
@@ -130,7 +132,7 @@ std::unique_ptr<SandboxEngine> SandboxEngine::make(std::string html, SandboxConf
     if (const char* loopback = std::getenv("TW_ENGINE_LOOPBACK"); loopback && std::string_view(loopback) == "1")
         return std::make_unique<SandboxEngine>(std::move(html), std::move(config), std::make_shared<SandboxLoopbackChannel>(std::move(resources)), std::move(intl));
 #endif
-    return std::make_unique<SandboxEngine>(std::move(html), std::move(config), std::move(resources), std::move(intl));
+    return std::make_unique<SandboxEngine>(std::move(html), std::move(config), std::move(resources), std::move(intl), backend);
 }
 
 void SandboxEngine::setRemoteChannelFactory(SandboxRemoteChannelFactory factory) {
@@ -177,7 +179,12 @@ void SandboxEngine::inProcessStop(const std::string& reason) {
 void SandboxEngine::boot() {
     if (started_) return;
     started_ = true;
-    js_ = {new NovaContext(config_.memoryLimitBytes, JSThread::kJSStackLimit), freeContext};
+    js_ = {new QuickJSContext(config_.memoryLimitBytes, JSThread::kJSStackLimit, backend_), freeContext};
+    // Fail closed: an engine this build cannot provide never runs widget code, nor another engine in its place.
+    if (!js_->available()) {
+        kill("Engine fault: " + js_->unavailableReason());
+        return;
+    }
     js_->registerFunction("__host", [this](const std::vector<std::string>& args) {
         return hostCall(args.empty() ? "" : args[0], args.size() > 1 ? args[1] : "");
     });
@@ -192,7 +199,7 @@ void SandboxEngine::boot() {
         // Generous one-off budget for our own bundle; its time is ours, not the widget's.
         js_->deadline = nowSeconds() + std::max(config_.cpuLimitMs, 5000.0) / 1000;
         js_->cpuDeadline = kInf;
-        std::string how = evalBundle(resources_->sandboxBundle, "sandbox-bundle.js");
+        std::string how = evalBundle(resources_->sandboxBundle, resources_->sandboxBytecode, "sandbox-bundle.js");
         excludeMs_ = nowMs() - t0;
         // Fail closed: a runtime whose shim did not load completely (its network
         // stubs and DOM capture may be missing) never runs widget code.
@@ -211,6 +218,8 @@ void SandboxEngine::boot() {
             return;
         }
         if (delegate_) delegate_->onDiag(*this, "boot", "sandbox bundle eval " + std::to_string(int(excludeMs_)) + " ms (" + how + ")");
+        // Name the engine once a widget has booted on another one than the native default.
+        if (backend_ != QuickJSBackend::Native && delegate_) delegate_->onDiag(*this, "engine", js_->engineDescription());
         resetDeadline();
         Json config = Json::object();
         config.set("memoryLimitBytes", double(config_.memoryLimitBytes));
@@ -233,6 +242,8 @@ void SandboxEngine::boot() {
         config.set("themeParams", sdk::themeParamsJson(sdk::checkThemeParams(config_.themeParams)));
         config.set("locale", sdk::checkLocale(config_.locale).value_or(std::string(sdk::DEFAULT_LOCALE)));
         config.set("contentSafeArea", config_.contentSafeArea.json());
+        config.set("deviceSafeArea", config_.safeArea.json());
+        config.set("surface", surfaceName(config_.context.surface));
         config.set("profile", sdk::PROFILE_VERSION);
         // A preview has no message yet: no storage of its own (it lives in memory for this run and is never committed).
         bool preloadAccepted = true;
@@ -243,14 +254,14 @@ void SandboxEngine::boot() {
         // docs/sdk-v1.md §2.13, §2.16, §4.4: the bot's data and the message's flags. A copy gets no chatData
         // and no chat type: the bot learns nothing about where its widget was forwarded (whatever the widget knows can
         // go to the bot in a request). The viewer only where the widget may send requests (canQuery, never in a
-        // preview), as the network marker: on a tap the bot gets `from` anyway.
+        // preview), as the network marker: on a tap the bot gets `from` anyway. A profile page is in no chat: no chat type.
         const WidgetContext& context = config_.context;
         const bool revealsViewer = !context.preview && context.canQuery;
         putData(config, sdk::checkWidgetData(config_.data, context.isCopy));
         config.set("isCopy", context.isCopy);
         config.set("canQuery", context.canQuery);
         config.set("isPreview", context.preview);
-        std::optional<std::string> chatType = context.preview || context.isCopy ? std::nullopt : sdk::checkChatType(context.chatType);
+        std::optional<std::string> chatType = context.preview || context.isCopy || context.surface == WidgetSurface::Profile ? std::nullopt : sdk::checkChatType(context.chatType);
         config.set("chatType", chatType ? Json(*chatType) : Json());
         // The viewer in the widget's field names (Mini Apps' WebAppUser); a field that breaks its rule is left out and reported.
         sdk::CheckedViewer viewer = revealsViewer ? sdk::checkViewer(context.viewer) : sdk::CheckedViewer{};
@@ -313,6 +324,14 @@ void SandboxEngine::inProcessContentSafeArea(const WidgetContentSafeArea& area) 
         if (dead_) return;
         if (!js_) { config_.contentSafeArea = area; return; }
         input("safeArea", area.json().dump());
+    });
+}
+
+void SandboxEngine::inProcessSafeArea(const WidgetSafeArea& area) {
+    thread_.async([this, area] {
+        if (dead_) return;
+        if (!js_) { config_.safeArea = area; return; }
+        input("deviceSafeArea", area.json().dump());
     });
 }
 
@@ -603,7 +622,8 @@ HostReturn SandboxEngine::hostCall(const std::string& kind, const std::string& a
         // onBridge; the host keeps the latest edge next to the height. The shim sends only changes, before the ops of
         // the content change, and the delegate gets it now, in the task: ahead of that task's onOps.
         if (checked->resizeAnchor) {
-            if (delegate_) delegate_->onResizeAnchor(*this, *checked->resizeAnchor);
+            // A profile page never moves when its height changes: the call is checked and goes nowhere.
+            if (delegate_ && surface::keepsResizeAnchor(config_.context.surface)) delegate_->onResizeAnchor(*this, *checked->resizeAnchor);
             return HostReturn::undefined();
         }
         // Not an action either: the host keeps whether the widget watches its public_data (the client polls only then).
@@ -900,14 +920,34 @@ void SandboxEngine::settle() {
     }
 }
 
-std::string SandboxEngine::evalBundle(const std::string& source, const std::string& filename) {
-    // Bundles of another release are refused before anything runs (bundle_stamp.h).
+std::string SandboxEngine::evalBundle(const std::string& source, const std::vector<uint8_t>& bytecode, const std::string& filename) {
+    // Bundles of another release are refused before anything runs, as a stale `.qbc` is (bundle_stamp.h).
     if (auto refusal = BundleStamp::refusal(*resources_)) {
         if (delegate_) delegate_->onDiag(*this, "bundle-mismatch", *refusal);
         return "failed";
     }
+    if (!js_->runsBytecode()) {
+        // Nova: from code compiled once per process (or from source when the bundle cannot be shared).
+        try {
+            return js_->evaluateBundle(source, filename) ? "compiled" : "source";
+        } catch (const JSError& e) {
+            handleError(e.what(), filename);
+            return "failed";
+        }
+    }
+    // Precompiled when shipped and matching the source, else the source.
+    if (!bytecode.empty()) {
+        try {
+            js_->evaluateBytecode(bytecode, source);
+            return "bytecode";
+        } catch (const JSError& e) {
+            std::string msg = e.what();
+            if (delegate_) delegate_->onDiag(*this, "bytecode", filename + ": falling back to source — " + msg.substr(0, msg.find('\n')));
+        }
+    }
     try {
-        return js_->evaluateBundle(source, filename) ? "compiled" : "source";
+        js_->evaluate(source, filename, false);
+        return "source";
     } catch (const JSError& e) {
         handleError(e.what(), filename);
         return "failed";
@@ -945,7 +985,7 @@ void SandboxEngine::pumpScripts() {
 /// kill widgets; wall-clock time is only a backstop for a thread that never runs.
 void SandboxEngine::resetDeadline() {
     js_->interrupted = false;
-    js_->cpuDeadline = NovaContext::threadCpuTime() + currentSliceMs_ / 1000;
+    js_->cpuDeadline = QuickJSContext::threadCpuTime() + currentSliceMs_ / 1000;
     js_->deadline = nowSeconds() + std::max(currentSliceMs_ * kWallBackstopFactor, kWallBackstopMinMs) / 1000;
 }
 
@@ -966,7 +1006,7 @@ void SandboxEngine::task(const std::string& kind, double sliceMs, const std::fun
     taskQueries_ = 0;
     taskOpsCostMs_ = 0;
     queryLimitHit_ = {};
-    double c0 = NovaContext::threadCpuTime();
+    double c0 = QuickJSContext::threadCpuTime();
     resetDeadline();
     body();
     if (!dead_) settle();
@@ -974,7 +1014,7 @@ void SandboxEngine::task(const std::string& kind, double sliceMs, const std::fun
     // Past the limit but done before the interrupt landed (a loop that ended on the error answers): stopped all the same.
     if (!dead_ && !queryLimitHit_.empty()) kill(CpuBudget::queryLimitReason(queryLimitHit_, kind));
     stats_.tasks++;
-    double cpuMs = (NovaContext::threadCpuTime() - c0) * 1000 - excludeMs_;
+    double cpuMs = (QuickJSContext::threadCpuTime() - c0) * 1000 - excludeMs_;
     stats_.jsMs += cpuMs;
     double end = nowMs();
     budget_->record(kind, cpuMs, end);

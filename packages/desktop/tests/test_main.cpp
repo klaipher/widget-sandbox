@@ -20,6 +20,8 @@
 #endif
 #include "twidget/intl.h"
 #include "twidget/json.h"
+#include "twidget/nova_context.h"
+#include "twidget/quickjs_context.h"
 #include "twidget/sdk_policy.h"
 #ifdef TW_HAVE_BLITZ
 #include "twidget/blitz_renderer.h"
@@ -787,6 +789,9 @@ TEST(gesture_policy_shared_fixture) {
     static_assert(gesture::NO_CLAIM == WidgetGestureClaim{false, false, false});
 }
 
+/// Whether widgets boot on Nova here (the build has no QuickJS, or `WIDGET_SANDBOX_ENGINE=nova`): their bundles run from code compiled once per process, not from the `.qbc`.
+static bool onNova() { return quickjsDefaultBackend() == QuickJSBackend::Nova; }
+
 static const char* kDepthProbe ="(function(){ var n = 0; function r(){ n++; r(); } try { r(); } catch (e) { if (!(e instanceof RangeError)) throw e; } return n; })()";
 
 /// Product contexts live on a JSThread (8 MB stack, three quarters of the 6 MB limit for the engine's JavaScript): a release
@@ -907,7 +912,7 @@ TEST(an_exception_from_a_sync_task_reaches_its_caller) {
     t.stop();
 }
 
-/// The limit counts a string's bytes: 5 M code units of two bytes each never exist under 8 MB, so none reaches a host function.
+/// The limit counts a string's bytes: 7 M code units of two bytes each never exist under 8 MB, with the 3 MB Nova holds for our bundle on top of it, so none reaches a host function.
 TEST(a_string_past_the_memory_limit_never_reaches_a_host_function) {
     JSThread t("test.js");
     int calls = 0;
@@ -915,7 +920,7 @@ TEST(a_string_past_the_memory_limit_never_reaches_a_host_function) {
         NovaContext js(size_t(8) << 20, JSThread::kJSStackLimit);
         js.registerFunction("__probe", [&](const std::vector<std::string>&) { calls++; return HostReturn::undefined(); });
         try {
-            js.evaluate("__probe('fits'); var s; try { s = '\\u00e9'.repeat(5 << 20); } catch (e) {} __probe(s); __probe('after');", "t.js");
+            js.evaluate("__probe('fits'); var s; try { s = '\\u00e9'.repeat(7 << 20); } catch (e) {} __probe(s); __probe('after');", "t.js");
         } catch (const JSError& e) {
             return e.what();
         }
@@ -971,6 +976,73 @@ TEST(a_result_that_cannot_be_copied_is_an_error) {
     };
     CHECK_MSG(outcome(false).find("out of memory") != std::string::npos, outcome(false));
     CHECK_MSG(outcome(true).find("out of memory") != std::string::npos, outcome(true));
+    t.stop();
+}
+
+// ───────────── the engine switch (QuickJSContext over native QuickJS or Nova) ─────────────
+
+TEST(the_engine_switch_names_what_this_build_has) {
+    CHECK(quickjsDefaultBackend() == QuickJSBackend::Nova || quickjsAvailable());
+    CHECK(quickjsAvailable() || quickjsDefaultBackend() == QuickJSBackend::Nova);
+    JSThread t("test.js");
+    t.sync([&] {
+        QuickJSContext native(size_t(16) << 20, JSThread::kJSStackLimit, QuickJSBackend::Native);
+        CHECK(native.backend() == QuickJSBackend::Native);
+        CHECK(native.available() == quickjsAvailable());
+        if (!native.available()) {
+            std::string why;
+            try { native.evaluate("1 + 1", "t.js"); } catch (const JSError& e) { why = e.what(); }
+            CHECK_MSG(why == native.unavailableReason() && !why.empty(), why);
+        }
+        QuickJSContext nova(size_t(16) << 20, JSThread::kJSStackLimit, QuickJSBackend::Nova);
+        CHECK(nova.backend() == QuickJSBackend::Nova);
+        CHECK(nova.available() == novaAvailable());
+        CHECK(!nova.runsBytecode());
+        if (nova.available()) {
+            CHECK(nova.evaluate("6 * 7", "t.js").number.value_or(0) == 42);
+            CHECK(nova.engineDescription().find("nova_embed") != std::string::npos);
+            CHECK(novaDescription() == nova.engineDescription() || nova.engineDescription().find(novaDescription()) != std::string::npos);
+            // The owner's deadline is the engine's: a script that never ends is stopped, and the owner says so.
+            nova.deadline = QuickJSContext::now() + 0.05;
+            std::string error;
+            try { nova.evaluate("for (;;) {}", "t.js"); } catch (const JSError& e) { error = e.what(); }
+            CHECK_MSG(error == "InternalError: interrupted" && nova.interrupted && nova.uncatchable, error);
+        } else {
+            CHECK(novaDescription().empty());
+        }
+    });
+    t.stop();
+}
+
+TEST(the_two_layers_of_the_safe_area_and_the_places_geometry) {
+    WidgetSafeArea area;
+    area.top = 47;
+    area.bottom = std::nan("");
+    area.left = std::numeric_limits<double>::infinity();
+    CHECK(area.json().dump() == "{\"top\":47,\"right\":0,\"bottom\":0,\"left\":0}");
+    CHECK(surface::checkViewportHeight(WidgetSurface::Message, 800) == 0);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Profile, 800.126) == 800.13);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Profile, 0) == 0);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Profile, 4001) == 0);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Profile, std::nan("")) == 0);
+    CHECK(surface::height(WidgetSurface::Message, 10, 800) == 50);
+    CHECK(surface::height(WidgetSurface::Message, 900, 800) == 600);
+    CHECK(surface::height(WidgetSurface::Profile, 100, 800) == 800);
+    CHECK(surface::height(WidgetSurface::Profile, 5000, 800) == 4000);
+    CHECK(surface::keepsResizeAnchor(WidgetSurface::Message) && !surface::keepsResizeAnchor(WidgetSurface::Profile));
+}
+
+/// The limit counts what the widget builds: Nova's own 3 MB for our bundle come on top of it, so a small limit still stops a flood within a megabyte of the sum.
+TEST(nova_memory_limit_has_room_for_the_bundle) {
+    if (!novaAvailable()) return;
+    JSThread t("test.js");
+    t.sync([&] {
+        NovaContext small(size_t(4) << 20, JSThread::kJSStackLimit);
+        std::string memory;
+        try { small.evaluate("var a = []; try { for (;;) a.push(new Array(100000).fill(1.5)); } catch (e) { 'caught' }", "t.js"); } catch (const JSError& e) { memory = e.what(); }
+        CHECK_MSG(memory == "InternalError: out of memory" && small.uncatchable, memory);
+        CHECK(small.memoryUsed() <= (size_t(4) << 20) + (size_t(3) << 20) + (size_t(1) << 20));
+    });
     t.stop();
 }
 
@@ -1984,8 +2056,11 @@ TEST(sdk_content_safe_area_reaches_the_renderer_and_the_widget) {
     CHECK(host.waitLoaded(20));
     {
         std::lock_guard<std::mutex> l(renderer->mutex);
-        CHECK_MSG(renderer->messages.size() > 1 && renderer->messages[1] == "{\"type\":\"safeArea\",\"inset\":{\"top\":99,\"right\":0,\"bottom\":24,\"left\":0,\"cornerLeft\":0,\"cornerRight\":72}}",
-                  renderer->messages.size() > 1 ? renderer->messages[1] : "nothing sent");
+        // The theme, then the place, then both safe-area layers, before any op.
+        CHECK_MSG(renderer->messages.size() > 3 && renderer->messages[1] == "{\"type\":\"surface\",\"surface\":\"message\",\"viewportHeight\":0}" &&
+                      renderer->messages[2] == "{\"type\":\"safeArea\",\"inset\":{\"top\":99,\"right\":0,\"bottom\":24,\"left\":0,\"cornerLeft\":0,\"cornerRight\":72}}" &&
+                      renderer->messages[3] == "{\"type\":\"deviceSafeArea\",\"inset\":{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0}}",
+                  renderer->messages.size() > 2 ? renderer->messages[2] : "nothing sent");
     }
     CHECK_MSG(host.probe("JSON.stringify(first)") == "{\"top\":0,\"right\":0,\"bottom\":24,\"left\":0,\"cornerLeft\":0,\"cornerRight\":72}", host.probe("JSON.stringify(first)"));
     WidgetContentSafeArea rtl;
@@ -2157,6 +2232,55 @@ TEST(sdk_resize_anchor_is_host_state_next_to_the_height) {
     CHECK(plain.waitLoaded(20));
     CHECK(plain.waitRendered(5));
     CHECK(plain.diagnostics().resizeAnchor == "top" && plain.diagnostics().height > 0);
+}
+
+/// The bot's profile page (docs/sdk-v1.md §2.19): the place and both layers reach the renderer and the widget from its
+/// first line (no corners on a page), setSafeArea fires one safeAreaChanged, the page is at least its viewport tall and
+/// at most the (provisional) ceiling, and the widget's resize anchor goes nowhere. In a bubble the device's edges are 0.
+TEST(sdk_profile_surface_layers_height_and_anchor) {
+    CHECK(surface::height(WidgetSurface::Message, 9000, 844) == 600 && surface::height(WidgetSurface::Message, 10, 844) == 50);
+    CHECK(surface::height(WidgetSurface::Profile, 120, 844) == 844 && surface::height(WidgetSurface::Profile, 9000, 844) == surface::kPageMaxHeight);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Profile, 844.123) == 844.12 && surface::checkViewportHeight(WidgetSurface::Profile, 4001) == 0);
+    CHECK(surface::checkViewportHeight(WidgetSurface::Message, 844) == 0 && surface::kPageMaxHeight == 4000);
+    WidgetHostOptions options;
+    options.context.surface = WidgetSurface::Profile;
+    options.context.chatType = "private"; // a page has no chat: null for the widget
+    options.safeArea.top = 120; // past the old ranges: as passed on a page
+    options.safeArea.bottom = 34;
+    options.safeArea.left = -5; // negative: 0 for the widget
+    options.contentSafeArea.top = 90;
+    options.contentSafeArea.bottom = 150;
+    options.contentSafeArea.left = 40;
+    options.contentSafeArea.cornerRight = 64; // no corners on a page: 0 for the widget
+    options.viewportHeight = 844;
+    WidgetHost host("<p>x</p><script>var log = [], d = TelegramWidget.safeAreaInset, c = TelegramWidget.contentSafeAreaInset;"
+                    "var place = [TelegramWidget.surface, d.top, d.bottom, d.left, c.top, c.bottom, c.left, c.cornerRight, String(TelegramWidget.chatType)].join(':');"
+                    "TelegramWidget.onEvent('safeAreaChanged', function () { var a = TelegramWidget.safeAreaInset; log.push([a.top, a.left, a.right, a.bottom, Object.isFrozen(a), a !== d].join(':')); });"
+                    "TelegramWidget.setResizeAnchor('bottom');</script>",
+                    WidgetTheme{}, 390, options, RES,
+                    [](std::shared_ptr<SandboxResources>, const std::string&, double) -> std::unique_ptr<Renderer> { return std::make_unique<GrowingRenderer>(); });
+    host.start();
+    CHECK(host.waitLoaded(20));
+    CHECK(host.waitRendered(5));
+    CHECK_MSG(host.probe("place") == "profile:120:34:0:90:150:40:0:null", host.probe("place"));
+    CHECK_MSG(host.diagnostics().height == 844, std::to_string(host.diagnostics().height));
+    CHECK(host.diagnostics().resizeAnchor == "top");
+    WidgetSafeArea turned;
+    turned.left = 59;
+    turned.right = 59;
+    turned.bottom = 21;
+    host.setSafeArea(turned);
+    host.setSafeArea(turned);
+    host.onHostThread([] {});
+    CHECK_MSG(host.probe("log.join('|')") == "0:59:59:21:true:true", host.probe("log.join('|')"));
+    host.destroy();
+    WidgetHostOptions bubbleOptions;
+    bubbleOptions.safeArea.top = 47;
+    WidgetHost bubble("<script>var s = TelegramWidget.surface + ':' + JSON.stringify(TelegramWidget.safeAreaInset);</script>", WidgetTheme{}, 300, bubbleOptions, RES,
+                      [](std::shared_ptr<SandboxResources>, const std::string&, double) -> std::unique_ptr<Renderer> { return std::make_unique<GrowingRenderer>(); });
+    bubble.start();
+    CHECK(bubble.waitLoaded(20));
+    CHECK_MSG(bubble.probe("s") == "message:{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0}", bubble.probe("s"));
 }
 
 // ───────────── The bot's data and requests through the real engine and WidgetHost (docs/sdk-v1.md §2.13–§2.15) ─────────────
@@ -3248,7 +3372,7 @@ TEST(bundles_boot_compiled_and_no_library_is_bundled) {
         CHECK(!r.host.died);
         bool bootCompiled = false, skipped = false;
         for (auto& d : r.host.diags) {
-            if (d.first == "boot" && d.second.find("(compiled)") != std::string::npos) bootCompiled = true;
+            if (d.first == "boot" && d.second.find(onNova() ? "(compiled)" : "(bytecode)") != std::string::npos) bootCompiled = true;
             if (d.first == "script-skipped" && d.second.find("chart.js") != std::string::npos) skipped = true;
         }
         CHECK_MSG(bootCompiled && skipped, r.diagsText());
@@ -3259,7 +3383,7 @@ TEST(bundles_boot_compiled_and_no_library_is_bundled) {
     again.barrier();
     auto l = again.host.lock();
     bool againCompiled = false;
-    for (auto& d : again.host.diags) if (d.first == "boot" && d.second.find("(compiled)") != std::string::npos) againCompiled = true;
+    for (auto& d : again.host.diags) if (d.first == "boot" && d.second.find(onNova() ? "(compiled)" : "(bytecode)") != std::string::npos) againCompiled = true;
     CHECK_MSG(!again.host.died && againCompiled, again.diagsText());
 }
 
@@ -3450,7 +3574,7 @@ TEST(crlf_bundles_load_as_lf_and_boot_compiled) {
     boot(crlf, true, [&](RecordingHost& host) {
         CHECK_MSG(!host.died, host.died.value_or(""));
         bool compiled = false;
-        for (auto& d : host.diags) if (d.first == "boot" && d.second.find("(compiled)") != std::string::npos) compiled = true;
+        for (auto& d : host.diags) if (d.first == "boot" && d.second.find(onNova() ? "(compiled)" : "(source)") != std::string::npos) compiled = true;
         CHECK_MSG(compiled, diagsOf(host));
         for (const char* kind : {"bundle-mismatch", "validator:bundle-mismatch"}) CHECK_MSG(!host.hasDiag(kind), kind + std::string("\n") + diagsOf(host));
         CHECK(host.hasLog("widget ran"));

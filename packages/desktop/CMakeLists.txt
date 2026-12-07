@@ -1,5 +1,5 @@
-# twidget desktop core: the Nova sandbox engine, trusted validator, CPU budget and WidgetHost as a Qt-free C++20 library (for tdesktop or any Qt/C++ host), plus a console harness and tests.
-# The engine is Nova (github.com/TelegramMessenger/nova-safe) behind the C interface of its nova_embed_ffi crate: -DTW_NOVA_ROOT=<a nova-safe checkout> builds it with cargo, or -DTW_NOVA_LIBRARY=<its static library> with -DTW_NOVA_INCLUDE=<the directory of nova_engine.h> links a built one.
+# twidget desktop core: the sandbox engine, trusted validator, CPU budget and WidgetHost as a Qt-free C++20 library (for tdesktop or any Qt/C++ host), plus a console harness and tests.
+# Two engines sit behind QuickJSContext (QuickJSBackend): Nova (github.com/TelegramMessenger/nova-safe), the one engine of the macOS line and the default here (-DTW_NOVA=ON, NovaContext), and native quickjs-ng (-DTW_QUICKJS=ON, off by default; Android's line has it as the default). Nova is behind the C interface of its nova_embed_ffi crate: -DTW_NOVA_ROOT=<a nova-safe checkout> builds it with cargo, or -DTW_NOVA_LIBRARY=<its static library> with -DTW_NOVA_INCLUDE=<the directory of nova_engine.h> links a built one.
 # -DTW_RUST_ENGINE_END=ON links the engine process's end in Rust (../rust, crates/engine_ffi, built by cargo; Nova's C interface comes from the same library, built from the nova-safe beside widget-sandbox that ../rust depends on, so it takes TW_NOVA_ROOT's place: TW_NOVA_ROOT may name that checkout or nothing, TW_NOVA_LIBRARY nothing) for the tests' and the harness's TW_ENGINE_END=rust.
 # -DTW_BLITZ=ON adds the Blitz renderer prototype (the Rust crate in ../../apps/renderer-blitz built by cargo; dev tooling, see docs/blitz-experiment.md).
 # Two libraries: twidget-sandbox-host, the host's side as objects (a hosted WidgetHost with its client and kept renderers, the stream's host end, the coding, the SDK and gesture policies, Intl, resources and threads; no engine, validator, in-process engine, local glue or engine end), and twidget-sandbox, the whole core: the engine and local side plus those objects, which every other program links.
@@ -18,6 +18,11 @@ if(MSVC)
 endif()
 
 option(TW_BLITZ "Build the Blitz renderer prototype (needs rustup's cargo)" OFF)
+option(TW_NOVA "Link the Nova JavaScript engine (QuickJSBackend::Nova; needs TW_NOVA_ROOT or TW_NOVA_LIBRARY). OFF leaves it out and needs TW_QUICKJS" ON)
+option(TW_QUICKJS "Compile quickjs-ng in (QuickJSBackend::Native). OFF (the default): Nova is the one engine and the default backend, as on macOS and Android, a Native context fails closed (quickjsAvailable() is false) and the .qbc bundles are not used" OFF)
+if(NOT TW_QUICKJS AND NOT TW_NOVA)
+    message(FATAL_ERROR "TW_QUICKJS=OFF leaves no JavaScript engine: turn TW_NOVA on")
+endif()
 option(TW_RUST_ENGINE_END "Link the engine process's end in Rust for TW_ENGINE_END=rust (needs rustup's cargo)" OFF)
 
 set(TW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -25,6 +30,7 @@ set(TW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(TW_NOVA_ROOT "" CACHE PATH "A checkout of github.com/TelegramMessenger/nova-safe, built here with cargo")
 set(TW_NOVA_LIBRARY "" CACHE FILEPATH "A built nova_embed_ffi static library, in place of TW_NOVA_ROOT")
 set(TW_NOVA_INCLUDE "" CACHE PATH "The directory of nova_engine.h, with TW_NOVA_LIBRARY")
+if(TW_NOVA)
 add_library(twnova STATIC IMPORTED)
 if(TW_RUST_ENGINE_END)
     # One Rust library: two would each bring their own std into the link.
@@ -119,12 +125,38 @@ if(WIN32)
 elseif(NOT APPLE)
     set_property(TARGET twnova APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${CMAKE_DL_LIBS} m)
 endif()
+endif() # TW_NOVA
+
+# quickjs-ng from ../ios/Sources/CQuickJS (the same sources and qjs_shim.c that iOS and the Mac compile): Native backend only.
+set(QJS "${TW_ROOT}/ios/Sources/CQuickJS")
+if(TW_QUICKJS)
+    if(NOT EXISTS "${QJS}/quickjs/quickjs.c")
+        message(FATAL_ERROR "quickjs-ng sources not found at ${QJS}; packages/desktop must sit next to packages/ios")
+    endif()
+    add_library(twquickjs STATIC
+        "${QJS}/quickjs/quickjs.c"
+        "${QJS}/quickjs/dtoa.c"
+        "${QJS}/quickjs/libregexp.c"
+        "${QJS}/quickjs/libunicode.c"
+        "${QJS}/shim/qjs_shim.c")
+    target_include_directories(twquickjs PUBLIC "${QJS}/include" "${QJS}/quickjs")
+    target_compile_definitions(twquickjs PRIVATE QUICKJS_NG_BUILD)
+    if(NOT MSVC)
+        target_compile_definitions(twquickjs PRIVATE _GNU_SOURCE)
+        # Always optimise the interpreter, also in debug builds: an -O0 quickjs-ng spends ~10 KB of C stack per JS call and is several times slower.
+        target_compile_options(twquickjs PRIVATE -O2 -fno-strict-aliasing -Wno-unused-parameter -Wno-sign-compare -Wno-implicit-fallthrough)
+    endif()
+    if(NOT WIN32)
+        target_link_libraries(twquickjs PUBLIC m)
+    endif()
+endif()
 
 find_package(Threads REQUIRED)
 
 # The host's side: each of these links with the others and the system's libraries alone.
 add_library(twidget-sandbox-host OBJECT
     sandbox/src/js_thread.cpp
+    sandbox/src/engine_backend.cpp
     sandbox/src/sdk_policy.cpp
     sandbox/src/gesture_policy.cpp
     sandbox/src/intl.cpp
@@ -136,6 +168,9 @@ add_library(twidget-sandbox-host OBJECT
     sandbox/src/widget_host.cpp)
 target_include_directories(twidget-sandbox-host PUBLIC sandbox/include)
 target_link_libraries(twidget-sandbox-host PUBLIC Threads::Threads)
+if(NOT TW_QUICKJS)
+    target_compile_definitions(twidget-sandbox-host PUBLIC TW_NO_QUICKJS=1)
+endif()
 if(WIN32)
     target_compile_definitions(twidget-sandbox-host PRIVATE NOMINMAX)
 endif()
@@ -145,6 +180,8 @@ endif()
 
 add_library(twidget-sandbox STATIC
     sandbox/src/engine_platform.cpp
+    sandbox/src/quickjs_context.cpp
+    sandbox/src/nova_engine.cpp
     sandbox/src/nova_context.cpp
     sandbox/src/cpu_budget.cpp
     sandbox/src/bundle_stamp.cpp
@@ -156,7 +193,16 @@ add_library(twidget-sandbox STATIC
     sandbox/src/widget_host_local.cpp
     $<TARGET_OBJECTS:twidget-sandbox-host>)
 target_include_directories(twidget-sandbox PUBLIC sandbox/include)
-target_link_libraries(twidget-sandbox PUBLIC twnova Threads::Threads)
+target_link_libraries(twidget-sandbox PUBLIC Threads::Threads)
+if(TW_NOVA)
+    target_link_libraries(twidget-sandbox PUBLIC twnova)
+    target_compile_definitions(twidget-sandbox PUBLIC TW_NOVA_ENGINE=1)
+endif()
+if(TW_QUICKJS)
+    target_link_libraries(twidget-sandbox PUBLIC twquickjs)
+else()
+    target_compile_definitions(twidget-sandbox PUBLIC TW_NO_QUICKJS=1)
+endif()
 if(WIN32)
     # Intl on the system's ICU (icu.dll, Windows 10 1903 and later).
     target_sources(twidget-sandbox PRIVATE sandbox/src/icu_intl.cpp)

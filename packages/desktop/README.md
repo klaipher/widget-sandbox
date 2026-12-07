@@ -33,7 +33,10 @@ packages/desktop/
     gesture_policy.h         the widget or the bubble: claimOf + GestureArbiter for the client's recognizers
                              (= GesturePolicy.swift / .kt; fixture: packages/core/tests/fixtures/gesture-policy.json)
     js_thread.h              one dedicated thread per runtime, 8 MB stack, timers
-    nova_context.h           thin wrapper over the Nova engine via nova_embed_ffi's C interface (nova_engine.h)
+    quickjs_context.h        QuickJSContext: one interface over the two engines, QuickJSBackend::Native (quickjs-ng via
+                             packages/ios/Sources/CQuickJS/shim, quickjs_context.cpp) and ::Nova (nova_engine.cpp, over
+                             NovaContext); the engine switch of Telegram-Android 13.4.4's core, with quickjsDefaultBackend()
+    nova_context.h           NovaContext, the Nova engine via nova_embed_ffi's C interface (nova_engine.h)
     resources.h              WidgetJS/ loader + CDN URL → bundled library
     intl.h                   IntlProvider; BasicIntl fallback (plug QLocale/ICU here)
     json.h                   small strict JSON (hostile input: bounded depth)
@@ -54,8 +57,19 @@ packages/desktop/
   WidgetJS/                  bundles from `pnpm build:desktop` (committed)
 ```
 
-The engine is Nova (github.com/TelegramMessenger/nova-safe: its engine crates
-forbid `unsafe` code), linked as the static library of its `nova_embed_ffi`
+Two engines sit behind `QuickJSContext` (`QuickJSBackend`). Nova is the default
+(`-DTW_NOVA=ON`, on by default) and the one engine of the macOS line; native
+quickjs-ng from `../ios/Sources/CQuickJS` is opt-in (`-DTW_QUICKJS=ON`, off by
+default), the engine switch of Telegram-Android 13.4.4's core: with it a host or
+`WIDGET_SANDBOX_ENGINE=nova` picks per widget (`WidgetHostOptions.engine`,
+`.validatorEngine`, `SandboxEngine(…, backend)`, `TrustedValidator(…, backend)`),
+and the shipped `.qbc` run on the native one. A backend a build does not have
+fails closed (`Engine fault: …`, diagnostic `engine`), it never falls back to the
+other. A client that links `libnova_embed_ffi.a` and compiles the sources without
+quickjs-ng defines `TW_NOVA_ENGINE` and `TW_NO_QUICKJS`, as Android does.
+
+Nova (github.com/TelegramMessenger/nova-safe: its engine crates
+forbid `unsafe` code) is linked as the static library of its `nova_embed_ffi`
 crate: `-DTW_NOVA_ROOT=<a nova-safe checkout>` builds it with cargo, or
 `-DTW_NOVA_LIBRARY=<the library> -DTW_NOVA_INCLUDE=<the directory of nova_engine.h>`
 links a built one (tdesktop builds it from its own nova-safe submodule, for its
@@ -63,8 +77,9 @@ widget helper). It needs nova-safe from the commit that added
 `nova_engine_set_out_of_memory_fatal` and `nova_return_range_error`: out of
 memory ends a script wherever it happens, a host function throws its RangeError
 itself, and strings go into the engine as WTF-8, as they come out. The bundles
-run from code compiled once per process (`NovaContext::evaluateBundle`): there
-is no bytecode file. Besides it the library links only the C++ standard library,
+run from code compiled once per process (`NovaContext::evaluateBundle`), never
+from the `.qbc`, and the engine's limit is the widget's plus 3 MB for what Nova
+holds of our bundle. Besides it the library links only the C++ standard library,
 pthreads and `m`; on Windows `bcrypt` (CSPRNG) and `_beginthreadex`.
 
 ## Build and run

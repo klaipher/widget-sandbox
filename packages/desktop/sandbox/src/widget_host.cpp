@@ -54,7 +54,8 @@ WidgetHost::WidgetHost(std::string html, WidgetTheme theme, double width, Widget
       hosting_{true, nullptr},
       validator_(nullptr, nullptr),
       engine_(SandboxEngine::hostedClient(html_, config_, std::move(hosted), std::move(intl), std::move(wait))),
-      viewportW_(width), viewportH_(300), viewportDpr_(options.devicePixelRatio) {}
+      viewportW_(width), viewportH_(300), viewportDpr_(options.devicePixelRatio),
+      pageViewport_(surface::checkViewportHeight(config_.context.surface, options.viewportHeight)) {}
 
 WidgetHost::~WidgetHost() {
     destroy();
@@ -113,6 +114,22 @@ void WidgetHost::setContentSafeArea(const WidgetContentSafeArea& area) {
         config_.contentSafeArea = area;
         if (glue_) (this->*glue_->safeArea)(area);
         engine_->contentSafeArea(area);
+    });
+}
+
+void WidgetHost::setSafeArea(const WidgetSafeArea& area) {
+    host([this, area] {
+        if (destroyed_ || rendererOnly_) return;
+        config_.safeArea = area;
+        if (glue_) (this->*glue_->deviceSafeArea)(area);
+        engine_->safeArea(area);
+    });
+}
+
+void WidgetHost::setViewportHeight(double height) {
+    host([this, height] {
+        if (destroyed_ || rendererOnly_) return;
+        if (glue_) (this->*glue_->viewportHeight)(height);
     });
 }
 

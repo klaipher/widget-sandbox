@@ -5,6 +5,7 @@
 #include "twidget/remote_engine.h"
 #include "steady_clock.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace twidget {
@@ -12,10 +13,11 @@ namespace twidget {
 double SandboxEngine::nowSeconds() { return detail::steadySeconds(); }
 double SandboxEngine::nowMs() { return nowSeconds() * 1000; }
 
-SandboxEngine::SandboxEngine(std::string threadName, std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl)
+SandboxEngine::SandboxEngine(std::string threadName, std::string html, SandboxConfig config, std::shared_ptr<SandboxResources> resources, std::shared_ptr<IntlProvider> intl, QuickJSBackend backend)
     : thread_(std::move(threadName)), html_(std::move(html)), config_(config), resources_(std::move(resources)),
       intl_(intl ? std::move(intl) : std::make_shared<BasicIntl>()), visible_(config.visible) {
     liveness_->engine = this;
+    backend_ = backend;
     // A preview (an inline result not sent yet) asks nothing whatever the flags say (docs/sdk-v1.md §2.16). Fixed from
     // here on, so other threads may read config_ without a lock.
     if (config_.context.preview) config_.context.isCopy = config_.context.canQuery = config_.context.backgroundQuery = false;
@@ -111,6 +113,29 @@ Json WidgetContentSafeArea::json() const {
     return out;
 }
 
+Json WidgetSafeArea::json() const {
+    Json out = Json::object();
+    auto put = [&](const char* name, double v) { out.set(name, std::isfinite(v) ? v : 0.0); };
+    put("top", top);
+    put("right", right);
+    put("bottom", bottom);
+    put("left", left);
+    return out;
+}
+
+namespace surface {
+double checkViewportHeight(WidgetSurface s, double height) {
+    if (s != WidgetSurface::Profile || !std::isfinite(height) || height <= 0 || height > kPageMaxHeight) return 0;
+    return std::round(height * 100) / 100;
+}
+
+double height(WidgetSurface s, double content, double viewport) {
+    double h = std::isfinite(content) ? content : 0;
+    if (s == WidgetSurface::Message) return std::min(std::max(h, kMinHeight), kMessageMaxHeight);
+    return std::min(std::max(h, std::max(kMinHeight, checkViewportHeight(s, viewport))), kPageMaxHeight);
+}
+} // namespace surface
+
 namespace {
 
 /// A theme token's key and its member, a string or a number.
@@ -176,6 +201,12 @@ WidgetTextTokens WidgetTextTokens::from(const Json& object) { return tokensFrom(
 void SandboxEngine::contentSafeArea(const WidgetContentSafeArea& area) {
     if (client_) return forward([area](SandboxRemoteChannel& remote) { remote.contentSafeArea(area); });
     (this->*inProcess_->contentSafeArea)(area);
+}
+
+void SandboxEngine::safeArea(const WidgetSafeArea& area) {
+    // The remote protocol carries the content layer alone: a client-mode engine has no device layer to hand on.
+    if (client_) return;
+    (this->*inProcess_->safeArea)(area);
 }
 
 void SandboxEngine::setData(const WidgetData& data) {
