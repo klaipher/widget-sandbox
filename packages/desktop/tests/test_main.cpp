@@ -794,6 +794,7 @@ static bool onNova() { return quickjsDefaultBackend() == QuickJSBackend::Nova; }
 
 static const char* kDepthProbe ="(function(){ var n = 0; function r(){ n++; r(); } try { r(); } catch (e) { if (!(e instanceof RangeError)) throw e; } return n; })()";
 
+#ifdef TW_NOVA_ENGINE
 /// Product contexts live on a JSThread (8 MB stack, three quarters of the 6 MB limit for the engine's JavaScript): a release
 /// Nova needs about 3 KB per JS call, so this must comfortably exceed
 /// what css-tree and chart libraries recurse to.
@@ -823,7 +824,9 @@ TEST(pinned_thread_gives_deep_recursion) {
     live->cancel();
     t.stop();
 }
+#endif
 
+#ifdef TW_NOVA_ENGINE
 /// The runtime re-reads the stack top on every entry, so a call from another thread
 /// (whose stack lives elsewhere) is measured correctly, not as a bogus overflow.
 TEST(stack_check_follows_the_calling_thread) {
@@ -840,7 +843,9 @@ TEST(stack_check_follows_the_calling_thread) {
     CHECK(std::fabs(depthHere - depthOnCreator) / depthOnCreator < 0.1);
     t.sync([&] { js.reset(); });
 }
+#endif
 
+#ifdef TW_NOVA_ENGINE
 /// A thread of the reserve (JSThread::reserve, made ahead for a process that may not start threads later): the same
 /// stack and recursion depth as a thread of its own, and back in the reserve once its JSThread stops, for the next.
 #ifndef _WIN32
@@ -882,6 +887,7 @@ TEST(a_reserved_thread_runs_a_jsthread_and_comes_back) {
     CHECK(waitFor(before + 2) == before + 2);
 }
 #endif
+#endif
 
 /// What a task `sync` waits for throws reaches the caller, from a task that returns nothing, one that returns a value and one that throws no std::exception, and the thread goes on with its queue (before, it left the task and the thread's loop ended the process).
 TEST(an_exception_from_a_sync_task_reaches_its_caller) {
@@ -912,6 +918,7 @@ TEST(an_exception_from_a_sync_task_reaches_its_caller) {
     t.stop();
 }
 
+#ifdef TW_NOVA_ENGINE
 /// The limit counts a string's bytes: 7 M code units of two bytes each never exist under 8 MB, with the 3 MB Nova holds for our bundle on top of it, so none reaches a host function.
 TEST(a_string_past_the_memory_limit_never_reaches_a_host_function) {
     JSThread t("test.js");
@@ -930,7 +937,9 @@ TEST(a_string_past_the_memory_limit_never_reaches_a_host_function) {
     CHECK_MSG(error.find("out of memory") != std::string::npos, error);
     t.stop();
 }
+#endif
 
+#ifdef TW_NOVA_ENGINE
 TEST(an_exception_from_a_host_function_stops_the_script) {
     JSThread t("test.js");
     int after = 0;
@@ -959,7 +968,9 @@ TEST(an_exception_from_a_host_function_stops_the_script) {
     CHECK_MSG(after == 0, std::to_string(after) + " calls after a failed one");
     t.stop();
 }
+#endif
 
+#ifdef TW_NOVA_ENGINE
 TEST(a_result_that_cannot_be_copied_is_an_error) {
     JSThread t("test.js");
     auto outcome = [&](bool byCall) {
@@ -978,6 +989,7 @@ TEST(a_result_that_cannot_be_copied_is_an_error) {
     CHECK_MSG(outcome(true).find("out of memory") != std::string::npos, outcome(true));
     t.stop();
 }
+#endif
 
 // ───────────── the engine switch (QuickJSContext over native QuickJS or Nova) ─────────────
 
@@ -1007,6 +1019,20 @@ TEST(the_engine_switch_names_what_this_build_has) {
             std::string error;
             try { nova.evaluate("for (;;) {}", "t.js"); } catch (const JSError& e) { error = e.what(); }
             CHECK_MSG(error == "InternalError: interrupted" && nova.interrupted && nova.uncatchable, error);
+            // A deadline the owner changes inside a host function reaches the engine at its next poll (inProcessStop, a spent query limit).
+            QuickJSContext stopped(size_t(16) << 20, JSThread::kJSStackLimit, QuickJSBackend::Nova);
+            stopped.deadline = QuickJSContext::now() + 2;
+            int calls = 0;
+            stopped.registerFunction("stop", [&](const std::vector<std::string>&) {
+                calls++;
+                stopped.cpuDeadline = -std::numeric_limits<double>::infinity();
+                return HostReturn::undefined();
+            });
+            const double began = QuickJSContext::now();
+            std::string stopError;
+            try { stopped.evaluate("for (;;) { stop(); }", "t.js"); } catch (const JSError& e) { stopError = e.what(); }
+            const double took = QuickJSContext::now() - began;
+            CHECK_MSG(stopError == "InternalError: interrupted" && stopped.interrupted && took < 0.5, stopError + " after " + std::to_string(took) + " s, " + std::to_string(calls) + " host calls");
         } else {
             CHECK(novaDescription().empty());
         }
@@ -1032,6 +1058,7 @@ TEST(the_two_layers_of_the_safe_area_and_the_places_geometry) {
     CHECK(surface::keepsResizeAnchor(WidgetSurface::Message) && !surface::keepsResizeAnchor(WidgetSurface::Profile));
 }
 
+#ifdef TW_NOVA_ENGINE
 /// The limit counts what the widget builds: Nova's own 3 MB for our bundle come on top of it, so a small limit still stops a flood within a megabyte of the sum.
 TEST(nova_memory_limit_has_room_for_the_bundle) {
     if (!novaAvailable()) return;
@@ -1045,6 +1072,7 @@ TEST(nova_memory_limit_has_room_for_the_bundle) {
     });
     t.stop();
 }
+#endif
 
 // ───────────── engine ─────────────
 
@@ -3341,6 +3369,7 @@ TEST(a_validator_made_ahead_is_taken_by_the_next_one) {
 
 // ───────────── compiled bundles ─────────────
 
+#ifdef TW_NOVA_ENGINE
 /// One of our own bundles runs from code compiled once per process, in the context that compiled it and in any other; another source under the same name runs as itself, never as the code compiled before; one that does not compile is evaluated from its source and throws its SyntaxError.
 TEST(bundle_is_compiled_once_and_a_broken_one_throws_its_syntax_error) {
     const std::string source = "globalThis.answer = (globalThis.answer || 0) + 6 * 7;";
@@ -3362,6 +3391,7 @@ TEST(bundle_is_compiled_once_and_a_broken_one_throws_its_syntax_error) {
     }
     CHECK(second.evaluate("answer", "t.js").number == 48);
 }
+#endif
 
 // A CDN script is an external script like any other: profile 1 bundles no libraries.
 TEST(bundles_boot_compiled_and_no_library_is_bundled) {

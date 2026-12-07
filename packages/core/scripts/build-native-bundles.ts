@@ -81,19 +81,15 @@ await emit('validator-bundle.js', validatorBuildOptions(pkgRoot));
 // a web view and has none). The compiler is built from the vendored quickjs-ng, so the bytecode
 // always matches the engine the apps link; each blob carries the source's length and hash and is
 // refused at load time if the .js next to it changed (see qjs_shim.h).
-// The desktop core ships the .qbc next to the .js, as Telegram's 13.4 desktop core does: its native QuickJS backend runs
-// them and its Nova backend compiles the source once per process and takes no bytecode.
 // On the Swift package the bytecode belongs to the WidgetSandboxQuickJS target, never to the WidgetSandbox bundle an
 // app ships (Package.swift).
-{
-  const qjsc = buildQjsc();
-  const bytecodeDir = 'bytecode' in target ? bytecodeOutDir ?? path.join(root, target.bytecode) : res;
-  fs.mkdirSync(bytecodeDir, { recursive: true });
-  for (const name of ['sandbox-bundle.js', 'validator-bundle.js']) {
-    const out = name.replace(/\.js$/, '.qbc');
-    if (bytecodeDir !== res) fs.rmSync(path.join(res, out), { force: true });
-    execFileSync(qjsc, [path.join(res, name), path.join(bytecodeDir, out), path.basename(name)], { stdio: 'inherit' });
-  }
+const qjsc = buildQjsc();
+const bytecodeDir = 'bytecode' in target ? bytecodeOutDir ?? path.join(root, target.bytecode) : res;
+fs.mkdirSync(bytecodeDir, { recursive: true });
+for (const name of ['sandbox-bundle.js', 'validator-bundle.js']) {
+  const out = name.replace(/\.js$/, '.qbc');
+  if (bytecodeDir !== res) fs.rmSync(path.join(res, out), { force: true });
+  execFileSync(qjsc, [path.join(res, name), path.join(bytecodeDir, out), path.basename(name)], { stdio: 'inherit' });
 }
 
 /** Builds packages/tools/qjsc from packages/ios/Sources/CQuickJS (the fork submodule + shim) into .cache/ (gitignored) when it is missing or older than its sources. */

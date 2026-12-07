@@ -158,6 +158,11 @@ struct NovaTrampoline {
         auto* self = static_cast<NovaContext*>(context);
         if (!self) return false;
         if (self->failure_ != NovaContext::Failure::None) return true;
+        if (self->poll) {
+            if (!self->poll()) return false;
+            self->interrupted = true;
+            return true;
+        }
         if (NovaContext::now() > self->deadline || (self->cpuDeadline != std::numeric_limits<double>::infinity() && NovaContext::threadCpuTime() > self->cpuDeadline)) {
             self->interrupted = true;
             return true;

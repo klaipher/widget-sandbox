@@ -3,8 +3,10 @@
 // copies, a host function receives copies and never calls back into the engine, and our bundles are compiled from source
 // once per process (`nova_script_compile`) instead of run from the `.qbc`.
 //
-// The deadlines and the `interrupted` / `uncatchable` flags belong to the owning QuickJSContext; NovaContext keeps its own
-// for its interrupt handler, so this adapter hands the owner's deadlines to it before each call and the flags back after it.
+// The deadlines and the `interrupted` / `uncatchable` flags belong to the owning QuickJSContext. NovaContext's interrupt
+// handler asks the owner (`pollInterrupt`) on every poll, as the Android line's adapter does, so a deadline the owner
+// changes in the middle of a call (inProcessStop, a spent query limit, a layout query's wait) is seen at the next poll;
+// the flags the engine set are handed back to the owner after each call.
 //
 // Compiled only into builds that link the library (TW_NOVA_ENGINE); elsewhere a Nova context fails closed
 // (quickjs_context.cpp), as the Android line's nova_engine.cpp does.
@@ -30,7 +32,10 @@ bool enforcesLimits() {
 
 class NovaEngine final : public QuickJSEngine {
 public:
-    NovaEngine(QuickJSContext& owner, std::unique_ptr<NovaContext> context) : owner_(owner), context_(std::move(context)) {}
+    NovaEngine(QuickJSContext& owner, std::unique_ptr<NovaContext> context) : owner_(owner), context_(std::move(context)) {
+        QuickJSContext* ownerPtr = &owner_;
+        context_->poll = [ownerPtr] { return ownerPtr->pollInterrupt(); };
+    }
 
     static std::unique_ptr<QuickJSEngine> create(QuickJSContext& owner, size_t memoryLimitBytes, size_t maxStackBytes, std::string& reason) {
         if (!enforcesLimits()) {
@@ -90,13 +95,11 @@ public:
     }
 
 private:
-    /// One call into the engine: the owner's deadlines go in, the flags the engine set come back, however the call ends.
+    /// One call into the engine: the flags are reset on the way in, and the ones the engine set come back, however the call ends.
     class Call {
     public:
         explicit Call(NovaEngine& engine) : engine_(engine) {
             NovaContext& nova = *engine_.context_;
-            nova.deadline = engine_.owner_.deadline;
-            nova.cpuDeadline = engine_.owner_.cpuDeadline;
             nova.interrupted = false;
             nova.uncatchable = false;
         }

@@ -4,6 +4,10 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- Desktop core, review fixes: `NovaContext::poll` makes the interrupt read the owner's deadlines on every poll (Telegram's behaviour; a
+  stopped widget, a spent query limit or a layout query's wait no longer waited for the end of the CPU slice; test added); the tests that
+  use `NovaContext` directly are guarded by `TW_NOVA_ENGINE`; `build-native-bundles.ts` is `d010eb0c`'s again (the bare block was
+  not needed).
 - Merged Telegram's macOS line `d010eb0c` (`macos/safexpc3`, telegram-macos 13.4.0): typed `NSSecureCoding` start options and
   typed safe area, data and outcomes across the engine process (`SandboxConfigWire`, `SandboxRemoteCoding.values(safeArea:)`,
   `.safeArea(_:)`, `.wire(outcome:)`, `.outcome(answered:result:failure:)`; `encode(config:)`, `decodeConfig`, `encode/decodeSafeArea`,

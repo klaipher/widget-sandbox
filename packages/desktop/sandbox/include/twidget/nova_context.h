@@ -33,6 +33,9 @@ public:
     /// Whether the error the last call threw is one script cannot catch (out of memory, the interrupt, a host function's failure, an engine fault).
     bool uncatchable = false;
 
+    /// When set, the interrupt handler asks it instead of reading `deadline` and `cpuDeadline`: true stops the script and sets `interrupted`. The owning QuickJSContext sets it, so a deadline changed in the middle of a call (a stopped widget, a spent query limit, a layout query's wait) reaches the engine at its next poll.
+    std::function<bool()> poll;
+
     /// Interrupt deadline in `threadCpuTime()` seconds of the thread running JS; +inf disables it.
     double cpuDeadline = std::numeric_limits<double>::infinity();
 

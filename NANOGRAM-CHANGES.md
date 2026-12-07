@@ -55,10 +55,17 @@ compiles Telegram's own `jni/twidget/twidget-bridge.cpp`.
   Android assets) are rebuilt from the merged sources with `build-native-bundles.ts`, not merged as text.
 
 ### Ours on top of both lines (packages/desktop)
-- One core, two engines. The macOS line's design stays: `NovaContext` (the engine in another process, hosted mode and
-  `engine_platform` use it), and `QuickJSContext` is the facade over it and over native quickjs-ng. `nova_engine.cpp` is
-  Telegram's file's counterpart written as a thin `QuickJSEngine` over `NovaContext`, so there is one Nova wrapper, not two
-  (the owner's deadlines go into the context before each call, its `interrupted` / `uncatchable` flags come back after).
+- One core, two engines. The macOS line's design stays: `NovaContext` is the one Nova wrapper (used by `nova_engine.cpp`
+  behind `QuickJSContext`, and directly by the tests), and `QuickJSContext` is the facade over it and over native quickjs-ng; the
+  engine in another process, the hosted mode and `engine_platform` go through `SandboxEngine` and `QuickJSContext`. `nova_engine.cpp`
+  is Telegram's file's counterpart written as a thin `QuickJSEngine` over `NovaContext`, so there is one Nova wrapper, not two.
+  NovaContext's interrupt handler asks its owner on every poll (`NovaContext::poll`, set by `NovaEngine` to
+  `QuickJSContext::pollInterrupt`, as Telegram's `nova_engine.cpp` does), so a deadline the owner changes inside a host call
+  (`inProcessStop`, a spent query limit, the wait of a layout query) is seen at the next poll; without `poll` the context reads its
+  own `deadline` / `cpuDeadline` (the macOS line's behaviour, used by the tests). The flags (`interrupted`, `uncatchable`) are
+  handed back to the owner after each call. Test: `the_engine_switch_names_what_this_build_has` (a host function sets
+  `cpuDeadline` to -inf, the script stops at once). The tests that build a `NovaContext` directly are under `TW_NOVA_ENGINE`, so
+  `-DTW_NOVA=OFF -DTW_QUICKJS=ON` still links the test target.
   The Native engine is `quickjs_context.cpp` as `8cc07581` has it (the clock and the CPU time come from `engine_platform`).
   `quickjsAvailable()` and `quickjsDefaultBackend()` are in `engine_backend.cpp`, so the host's side (`WidgetHostOptions`'
   defaults) still links without an engine.
