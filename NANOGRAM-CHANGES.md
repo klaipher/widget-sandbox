@@ -11,6 +11,11 @@ Apart from the changes below and these records, the tree is `914a5012` (its `pac
 `packages/quickjs-box`) with `d010eb0c`'s Swift and JS work and `8cc07581`'s fixes merged in, and in `packages/desktop` the
 engine switch of `8cc07581` re-added on top (see "Merged 2026-12-07").
 
+### Foundation hour cycles
+
+The Swift Intl bridge uses `Locale.Components.hourCycle` to preserve the requested calendar and numbering system when
+overriding the clock format. The package still supports macOS 10.13 through 12, where only the dictionary API exists.
+
 ### Nested QuickJS is our fork
 - What: the nested QuickJS submodule (`packages/ios/Sources/CQuickJS/quickjs`) points at https://github.com/klaipher/quickjs.git
   branch `nanogram` (2e9ba705) instead of TelegramMessenger/quickjs (`fbc91d85` at 914a5012). That branch is

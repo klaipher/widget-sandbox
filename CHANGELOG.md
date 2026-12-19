@@ -4,6 +4,9 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- Widget dates (10608c3) now select the hour cycle through typed Foundation locale components on iOS 16 and macOS 13 or later.
+  Added regression coverage for calendar and numeral preferences and the precedence of `hour12`.
+
 - Desktop core, review fixes: `NovaContext::poll` makes the interrupt read the owner's deadlines on every poll (Telegram's behaviour; a
   stopped widget, a spent query limit or a layout query's wait no longer waited for the end of the CPU slice; test added); the tests that
   use `NovaContext` directly are guarded by `TW_NOVA_ENGINE`; `build-native-bundles.ts` is `d010eb0c`'s again (the bare block was
