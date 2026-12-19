@@ -35,6 +35,22 @@ final class IntlBridgeTests: QuickJSTestCase {
         }
     }
 
+    func testHourCycleOverridePreservesCalendarAndNumberingSystem() throws {
+        guard #available(macOS 13, iOS 16, *) else { return }
+        let midnight = 1_736_899_200_000.0
+        let clock = ["timeZone": "UTC", "hour": "2-digit", "minute": "2-digit", "hourCycle": "h23"]
+        let arabic = try request(clock, timestamp: midnight, locale: "ar-EG-u-hc-h12-nu-arab")
+        XCTAssertEqual(IntlBridge.format(requestJson: arabic), "٠٠:٠٠")
+        let thai = try request(["timeZone": "UTC", "dateStyle": "medium", "timeStyle": "short", "hourCycle": "h23"],
+                               timestamp: midnight, locale: "th-TH-u-ca-buddhist-nu-thai")
+        let formatted = IntlBridge.format(requestJson: thai)
+        XCTAssertTrue(formatted.contains("๒๕๖๘"), formatted)
+        XCTAssertTrue(formatted.contains("๐๐:๐๐"), formatted)
+        let override = try request(["timeZone": "UTC", "hour": "2-digit", "minute": "2-digit",
+                                    "hour12": false, "hourCycle": "h12"], timestamp: midnight, locale: "en-US-u-hc-h12")
+        XCTAssertEqual(IntlBridge.format(requestJson: override), "00:00")
+    }
+
     func testFormattingOptionsRemainIndependent() throws {
         for timestamp in [1736899200000.0, 1736931600000.0, 1736942400000.0] {
             for locale in ["en-GB", "en-US", "de-DE"] {

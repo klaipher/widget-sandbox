@@ -2376,9 +2376,16 @@ enum IntlBridge {
             hourSymbol = ["h11": "K", "h12": "h", "h23": "H", "h24": "k"][cycle] ?? "j"
         }
         if let cycle = ["K": "h11", "h": "h12", "H": "h23", "k": "h24"][hourSymbol] {
-            var components = Locale.components(fromIdentifier: locale.identifier)
-            components["hours"] = cycle
-            formatter.locale = Locale(identifier: Locale.identifier(fromComponents: components))
+            if #available(macOS 13, iOS 16, *) {
+                var components = Locale.Components(identifier: locale.identifier)
+                components.hourCycle = Locale.HourCycle(rawValue: cycle)
+                formatter.locale = Locale(components: components)
+            } else {
+                // The Swift package also supports macOS 10.13–12.
+                var components = Locale.components(fromIdentifier: locale.identifier)
+                components["hours"] = cycle
+                formatter.locale = Locale(identifier: Locale.identifier(fromComponents: components))
+            }
         }
         if wantsDate || wantsTime {
             var template = ""
