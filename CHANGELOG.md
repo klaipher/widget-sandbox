@@ -4,6 +4,9 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- 2026-12-20, platform floor 26 (Nanogram owner decision): every Package.swift here declares 26 (macOS, and iOS where listed), the
+  apps' own minimum, so SwiftPM test builds compile like the app.
+
 - Widget dates (10608c3) now select the hour cycle through typed Foundation locale components on iOS 16 and macOS 13 or later.
   Added regression coverage for calendar and numeral preferences and the precedence of `hour12`.
 

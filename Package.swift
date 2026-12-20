@@ -16,7 +16,7 @@ let optimizesDebug = localCheckout && Context.environment["WIDGET_SANDBOX_DEBUG_
 
 let package = Package(
     name: "WidgetSandbox",
-    platforms: [.iOS(.v16), .macOS(.v10_13)],
+    platforms: [.iOS("26.0"), .macOS("26.0")],
     products: [
         .library(name: "WidgetSandbox", targets: ["WidgetSandbox"]),
         .library(name: "WidgetSandboxProtocol", targets: ["WidgetSandboxProtocol"]),
