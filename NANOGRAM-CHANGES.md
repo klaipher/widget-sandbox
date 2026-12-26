@@ -95,7 +95,8 @@ compiles Telegram's own `jni/twidget/twidget-bridge.cpp`.
   message order in `sdk_content_safe_area_reaches_the_renderer_and_the_widget`.
 - The desktop `.qbc` are shipped again (`build-native-bundles.ts` writes them for the desktop target, as 13.4's desktop core does):
   native QuickJS boots from them, Nova ignores them. `SandboxResources` has `sandboxBytecode` / `validatorBytecode` back.
-- `packages/rust` is kept as 914a5012 has it; no app builds it. Its C++ counterpart is `packages/desktop`'s core, which is now
+- `packages/rust` is e4601ae1's (Telegram-Android 13.4.6's pin, `android/rust`, merged 2026-12-26) without a change of
+  ours; Android builds it. Its C++ counterpart is `packages/desktop`'s core, which is now
   Nova by default and no longer Nova alone.
 - `packages/desktop/README.md`: the engine paragraph and the file table name both engines.
 

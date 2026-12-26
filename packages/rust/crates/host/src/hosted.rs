@@ -9,7 +9,8 @@ use std::thread::ThreadId;
 
 use twidget_bundle_stamp::SandboxResources;
 use twidget_engine::{
-    Engine, EngineDelegate, QueryAnswer, SandboxConfig, SandboxHostedStart, SandboxStats, WidgetContentSafeArea, WidgetTheme,
+    Engine, EngineDelegate, QueryAnswer, SandboxConfig, SandboxHostedStart, SandboxStats, WidgetContentSafeArea, WidgetSafeArea,
+    WidgetTheme,
 };
 use twidget_engine::{IntlProvider, WidgetRequestResponder};
 use twidget_js::Platform;
@@ -365,13 +366,14 @@ impl SandboxHostedRuntime {
             None => Ok(None),
             Some(renderers) => renderers(resources, theme, width, platform),
         });
-        let (diag, ready, rendered, nodes) =
-            (Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink));
+        let (diag, ready, rendered, nodes, height) =
+            (Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink), Arc::clone(&self.sink));
         let reports = GlueReports {
             diag: Some(Box::new(move |kind, detail| diag.remote_diag(kind, detail))),
             renderer_ready: Some(Box::new(move || ready.remote_renderer_ready())),
             rendered: Some(Box::new(move || rendered.remote_rendered())),
             nodes: Some(Box::new(move |n| nodes.remote_nodes(i64::from(n)))),
+            height: Some(Box::new(move |h| height.remote_height(h))),
         };
         let intl: Arc<dyn IntlProvider> = Arc::new(RemoteIntl::new(Arc::clone(&self.sink)));
         let (gate, forwarder, sink) = (Arc::downgrade(&self.gate), self.forwarder.delegate(), Arc::clone(&self.sink));
@@ -387,6 +389,8 @@ impl SandboxHostedRuntime {
             Arc::clone(&self.engine_platform),
         )?;
         host.set_stopped_label(start.stopped_label);
+        // Before `start`, which sends the place to the renderer first.
+        host.set_viewport_height(start.viewport_height);
         if start.validated_ops {
             let sink = Arc::clone(&self.sink);
             host.set_on_render_ops(Box::new(move |json| sink.remote_validated_ops(json)));
@@ -468,6 +472,14 @@ impl HostedRuntime for SandboxHostedRuntime {
 
     fn content_safe_area(&self, area: WidgetContentSafeArea) {
         self.input(move |host| host.set_content_safe_area(area), false);
+    }
+
+    fn safe_area(&self, area: WidgetSafeArea) {
+        self.input(move |host| host.set_safe_area(area), false);
+    }
+
+    fn viewport_height(&self, height: f64) {
+        self.input(move |host| host.set_viewport_height(height), false);
     }
 
     fn set_data(&self, data: WidgetData) {

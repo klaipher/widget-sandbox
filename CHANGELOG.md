@@ -4,6 +4,15 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- **Telegram's `android/rust` line merged up to e4601ae1** (2026-12-26, r1226; Telegram-Android 13.4.6's pin).
+  - The CSS sanitizer decodes escaped names before it checks them (297e9a05). Telegram rebuilt the Android validator
+    bundle only; here `build-native-bundles.ts` rebuilt it for iOS and macOS, Android and desktop (`.js` and `.qbc`;
+    nothing else in the bundles changed).
+  - `packages/rust` is e4601ae1's: the desktop core in Rust with the profile page, `twidget_intl`, a validator part made
+    ahead and Nova's bundle room. Android 13.4.6 builds it.
+  - Checked: `tsx --test` of `packages/core`: the new sanitizer cases pass; what fails is the QuickJS box built from
+    b526a81 (as before), the cases that need headless Chromium and timing cases.
+
 - 2026-12-20, platform floor 26 (Nanogram owner decision): every Package.swift here declares 26 (macOS, and iOS where listed), the
   apps' own minimum, so SwiftPM test builds compile like the app.
 
