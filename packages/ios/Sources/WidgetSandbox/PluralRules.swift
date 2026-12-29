@@ -39,7 +39,7 @@ enum CLDRPluralRules {
         let maxFraction = min(max((options["maximumFractionDigits"] as? NSNumber)?.intValue ?? max(minFraction, 3), minFraction), 15)
         var exact = Decimal(string: "\(abs(value))", locale: posix) ?? Decimal(abs(value))
         var rounded = Decimal()
-        NSDecimalRound(&rounded, &exact, maxFraction, .plain)
+        unsafe NSDecimalRound(&rounded, &exact, maxFraction, .plain)
         let text = NSDecimalNumber(decimal: rounded).description(withLocale: posix)
         let dot = text.firstIndex(of: ".")
         let integer = dot.map { String(text[..<$0]) } ?? text

@@ -4,6 +4,8 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- `PluralRules.swift`: the one `NSDecimalRound` call says `unsafe`; Nanogram for iOS builds this file with strict memory safety
+  (2026-12-29). No change in behaviour.
 - **Telegram's `android/rust` line merged up to e4601ae1** (2026-12-26, r1226; Telegram-Android 13.4.6's pin).
   - The CSS sanitizer decodes escaped names before it checks them (297e9a05). Telegram rebuilt the Android validator
     bundle only; here `build-native-bundles.ts` rebuilt it for iOS and macOS, Android and desktop (`.js` and `.qbc`;
