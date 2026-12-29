@@ -9,7 +9,8 @@ public enum WidgetParseProbe {
 
     private static let roleKey = "widget.parse.probe.role"
     private static let lock = NSLock()
-    private static var observer: ((String, Role) -> Void)?
+    // Read and written under lock.
+    @safe private nonisolated(unsafe) static var observer: ((String, Role) -> Void)?
 
     public static func observe(_ body: ((String, Role) -> Void)?) {
         lock.lock()
