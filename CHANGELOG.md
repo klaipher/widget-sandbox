@@ -4,6 +4,8 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- `WidgetParseProbe.swift` (debug builds): the observer says it is read and written under its lock, so the file builds in the
+  Swift 6 language mode (2026-12-29). No change in behaviour.
 - `PluralRules.swift`: the one `NSDecimalRound` call says `unsafe`; Nanogram for iOS builds this file with strict memory safety
   (2026-12-29). No change in behaviour.
 - **Telegram's `android/rust` line merged up to e4601ae1** (2026-12-26, r1226; Telegram-Android 13.4.6's pin).

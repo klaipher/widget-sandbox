@@ -27,6 +27,13 @@ overriding the clock format. The package still supports macOS 10.13 through 12, 
   they do on 914a5012 itself. Neither app links them (the box is in `WidgetSandboxQuickJS`, for tests and tools).
 - Upstream: no.
 
+### Swift language marks for Nanogram for iOS
+- What: `PluralRules.swift`'s `NSDecimalRound` call says `unsafe` (strict memory safety), and `WidgetParseProbe.swift`'s
+  observer (debug builds) says `@safe nonisolated(unsafe)`: it is read and written under its lock (Swift 6 language mode).
+  No change in behaviour.
+- Where: `packages/ios/Sources/WidgetSandbox`.
+- Upstream: no.
+
 ## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
 
 Owner rule of 2026-12-07: always take upstream, port ours on top, and the widget-sandbox fork must let both upstream lines
