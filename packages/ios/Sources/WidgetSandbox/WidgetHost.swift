@@ -413,6 +413,7 @@ public final class WidgetHost: SandboxEngineDelegate {
             metered(block)
         } else {
             let handed = Handoff(value: block)
+            // Sendable: the reference is read on the main queue only, where the host lives.
             nonisolated(unsafe) weak let host = self
             DispatchQueue.main.async {
                 guard let host = unsafe host else { return handed.value() }
@@ -1084,7 +1085,7 @@ public final class WidgetHost: SandboxEngineDelegate {
                 return diag("renderer-violation", "a limit report with an unknown code or no count")
             }
             if options.policy == .compat || state.dead != nil { return }
-            let reason = limit.message(count: Int(count))
+            let reason = limit.message(count: Int(saturating: count))
             diag(limit.rawValue, reason)
             die(reason)
         case "violation":

@@ -27,8 +27,8 @@ enum CanvasBatchFastPath {
     /// A command's kind, by its bytes ("gs" is "g" << 8 | "s"); 0 for a longer or empty name.
     private static func commandKind(_ name: Span<UInt8>) -> UInt16 {
         switch name.count {
-        case 1: return UInt16(name[0])
-        case 2: return UInt16(name[0]) << 8 | UInt16(name[1])
+        case 1: return UInt16(clamping: name[0])
+        case 2: return UInt16(clamping: name[0]) << 8 | UInt16(clamping: name[1])
         default: return 0
         }
     }
@@ -51,7 +51,7 @@ enum CanvasBatchFastPath {
         }
 
         func contains(_ s: Span<UInt8>) -> Bool {
-            guard s.count > 0, s.count < byLength.count else { return false }
+            guard !s.isEmpty, s.count < byLength.count else { return false }
             let first = s[0]
             // Same lengths: compared whole.
             for w in byLength[s.count] where w[0] == first && s.matches(w.span, at: 0) { return true }

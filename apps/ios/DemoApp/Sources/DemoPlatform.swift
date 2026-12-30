@@ -62,6 +62,16 @@ enum DemoColor {
     #endif
 }
 
+/// A runner's pause; false once the run is cancelled, and then it stops instead of rushing through the rest.
+func paused(_ seconds: Double) async -> Bool {
+    do {
+        try await Task.sleep(for: .seconds(seconds))
+        return true
+    } catch {
+        return false
+    }
+}
+
 /// Where the runners write their JSON reports (`generated-report.json`,
 /// `compat-report.json`, `attack-report.json`).
 enum DemoReport {
@@ -70,7 +80,11 @@ enum DemoReport {
         // Not the user's real ~/Documents on a desktop: Application Support/<bundle id>/.
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         let dir = base.appendingPathComponent(Bundle.main.bundleIdentifier ?? "TwidgetDemo", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            print("the report folder was not created: \(error)")
+        }
         return dir.appendingPathComponent(name)
         #else
         // The simulator's app container: `xcrun simctl get_app_container <udid> <bundle id> data`.

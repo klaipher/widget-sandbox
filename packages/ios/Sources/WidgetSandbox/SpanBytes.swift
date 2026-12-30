@@ -31,7 +31,10 @@ extension Span where Element == UInt8 {
         let length = other.count
         guard offset >= 0, length <= count - offset else { return false }
         return length == 0 || withUnsafeBufferPointer { mine in
-            other.withUnsafeBufferPointer { theirs in unsafe memcmp(mine.baseAddress! + offset, theirs.baseAddress!, length) == 0 }
+            other.withUnsafeBufferPointer { theirs in
+                guard let a = mine.baseAddress, let b = theirs.baseAddress else { return false }
+                return unsafe memcmp(a + offset, b, length) == 0
+            }
         }
     }
 
@@ -46,26 +49,29 @@ extension Span where Element == UInt8 {
     @inline(__always) func matches(_ literal: StaticString, at offset: Int) -> Bool {
         let length = literal.utf8CodeUnitCount
         guard offset >= 0, length <= count - offset else { return false }
-        return length == 0 || withUnsafeBufferPointer { unsafe memcmp($0.baseAddress! + offset, literal.utf8Start, length) == 0 }
+        return length == 0 || withUnsafeBufferPointer { bytes in
+            guard let base = bytes.baseAddress else { return false }
+            return unsafe memcmp(base + offset, literal.utf8Start, length) == 0
+        }
     }
 
     /// The first `byte` at `start` or later.
     @inline(__always) func index(of byte: UInt8, from start: Int) -> Int? {
         guard start >= 0, start < count else { return nil }
         return withUnsafeBufferPointer { bytes -> Int? in
-            let base = bytes.baseAddress!
-            guard let hit = unsafe memchr(base + start, Int32(byte), bytes.count - start) else { return nil }
+            guard let base = bytes.baseAddress else { return nil }
+            guard let hit = unsafe memchr(base + start, Int32(clamping: byte), bytes.count - start) else { return nil }
             return unsafe base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
         }
     }
 
     /// The first `needle` at `start` or later.
     @inline(__always) func index(of needle: Span<UInt8>, from start: Int) -> Int? {
-        guard start >= 0, start < count, needle.count > 0 else { return nil }
+        guard start >= 0, start < count, !needle.isEmpty else { return nil }
         return withUnsafeBufferPointer { bytes -> Int? in
             needle.withUnsafeBufferPointer { wanted -> Int? in
-                let base = bytes.baseAddress!
-                guard let hit = unsafe memmem(base + start, bytes.count - start, wanted.baseAddress!, wanted.count) else { return nil }
+                guard let base = bytes.baseAddress, let sought = wanted.baseAddress else { return nil }
+                guard let hit = unsafe memmem(base + start, bytes.count - start, sought, wanted.count) else { return nil }
                 return unsafe base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
             }
         }
@@ -86,6 +92,7 @@ func cNumber(_ bytes: Span<UInt8>) -> Double {
     return withUnsafeTemporaryAllocation(of: CChar.self, capacity: max(48, length + 1)) { buffer in
         for k in 0..<length { unsafe buffer[k] = CChar(bitPattern: bytes[k]) }
         unsafe buffer[length] = 0
-        return unsafe strtod(buffer.baseAddress!, nil)
+        guard let base = buffer.baseAddress else { return .nan }
+        return unsafe strtod(base, nil)
     }
 }

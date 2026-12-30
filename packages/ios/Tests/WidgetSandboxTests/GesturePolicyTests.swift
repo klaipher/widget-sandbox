@@ -39,7 +39,7 @@ final class GesturePolicyTests: QuickJSTestCase {
     private func claim(_ v: Any?, _ note: String) throws -> WidgetGestureClaim {
         let o = try XCTUnwrap(v as? [String: Bool], note)
         XCTAssertEqual(Set(o.keys), ["x", "y", "hold"], note)
-        return WidgetGestureClaim(x: o["x"]!, y: o["y"]!, hold: o["hold"]!)
+        return WidgetGestureClaim(x: try XCTUnwrap(o["x"]), y: try XCTUnwrap(o["y"]), hold: try XCTUnwrap(o["hold"]))
     }
 
     func testClaims() throws {

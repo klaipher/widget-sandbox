@@ -155,6 +155,7 @@ final class EngineLifecycleTests: QuickJSTestCase {
 
     /// The delegate is written on the owner's thread and read on the JS thread.
     func testDelegateCanBeSwappedWhileTheEngineRuns() {
+        // Sendable: setting the delegate from many threads is what this test does; the delegates are only handed over.
         nonisolated(unsafe) let engine = SandboxEngine(html: "<script>setInterval(function(){console.log('t')},1)</script>", config: config())
         nonisolated(unsafe) let delegates = (0..<4).map { _ in RecordingDelegate() }
         engine.delegate = delegates[0]

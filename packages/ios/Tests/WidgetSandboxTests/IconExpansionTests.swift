@@ -6,22 +6,24 @@ final class IconExpansionTests: QuickJSTestCase {
     /// A raster icon: SVG images are outside widget profile 1 (docs/profile-v1.md), so a resolver answers with PNG, JPEG, GIF or WebP.
     static let airplane = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
     /// A real PNG of about 20 KB: past the strict attribute cap (8 K) on its own, past a text value's (32 K) twice.
-    static let big = pngIcon(bytes: 20_000)
+    static let big = (try? pngIcon(bytes: 20_000)) ?? ""
 
-    nonisolated(unsafe) static let stubResolver: WidgetAssetResolver = { icon in
-        icon.hasPrefix("icon:airplane") ? airplane : icon.hasPrefix("icon:big") ? big : nil
+    static var stubResolver: WidgetAssetResolver {
+        { icon in
+            icon.hasPrefix("icon:airplane") ? airplane : icon.hasPrefix("icon:big") ? big : nil
+        }
     }
 
-    nonisolated(unsafe) static let profileImages: () -> Set<String> = { ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"] }
+    static var profileImages: () -> Set<String> { { ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"] } }
 
     /// The stand-in's 2 × 2 PNG with a `tEXt` chunk of padding before `IEND`, as a data: URL of at least `bytes` characters.
-    static func pngIcon(bytes: Int) -> String {
-        var png = [UInt8](Data(base64Encoded: String(IconExpansion.standInImage.dropFirst("data:image/png;base64,".count)))!)
-        func be32(_ n: Int) -> [UInt8] { [UInt8(n >> 24 & 0xff), UInt8(n >> 16 & 0xff), UInt8(n >> 8 & 0xff), UInt8(n & 0xff)] }
+    static func pngIcon(bytes: Int) throws -> String {
+        var png = [UInt8](try XCTUnwrap(Data(base64Encoded: String(IconExpansion.standInImage.dropFirst("data:image/png;base64,".count)))))
+        func be32(_ n: Int) -> [UInt8] { [UInt8(clamping: n >> 24 & 0xff), UInt8(clamping: n >> 16 & 0xff), UInt8(clamping: n >> 8 & 0xff), UInt8(clamping: n & 0xff)] }
         func crc32(_ bytes: ArraySlice<UInt8>) -> Int {
             var c: UInt32 = 0xffff_ffff
             for b in bytes {
-                c ^= UInt32(b)
+                c ^= UInt32(clamping: b)
                 for _ in 0..<8 { c = c & 1 != 0 ? 0xedb8_8320 ^ (c >> 1) : c >> 1 }
             }
             return Int(~c)
@@ -50,12 +52,12 @@ final class IconExpansionTests: QuickJSTestCase {
         return v
     }
 
-    private static func quoted(_ s: String) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: [s], options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self).dropFirst().dropLast().description
+    private static func quoted(_ s: String) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: [s], options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self).dropFirst().dropLast().description
     }
 
-    private func image(_ id: Int, _ src: String) -> String {
-        "{\"op\":\"el\",\"id\":\(id),\"tag\":\"img\",\"attrs\":{\"src\":\(Self.quoted(src))}},{\"op\":\"ins\",\"parent\":3,\"id\":\(id),\"before\":null}"
+    private func image(_ id: Int, _ src: String) throws -> String {
+        "{\"op\":\"el\",\"id\":\(id),\"tag\":\"img\",\"attrs\":{\"src\":\(try Self.quoted(src))}},{\"op\":\"ins\",\"parent\":3,\"id\":\(id),\"before\":null}"
     }
 
     private static func count(_ needle: String, in text: String) -> Int {
@@ -66,7 +68,7 @@ final class IconExpansionTests: QuickJSTestCase {
         for native in [false, true] {
             let box = Box()
             let v = try validator(native: native, box: box)
-            let out = v.processOps("[\(image(10, "icon:airplane")),{\"op\":\"style\",\"id\":10,\"name\":\"background-image\",\"value\":\"url(icon:airplane)\",\"important\":false}]")
+            let out = v.processOps("[\(try image(10, "icon:airplane")),{\"op\":\"style\",\"id\":10,\"name\":\"background-image\",\"value\":\"url(icon:airplane)\",\"important\":false}]")
             XCTAssertTrue(out.contains(Self.airplane), "native \(native) \(out.prefix(300))")
             XCTAssertFalse(out.contains("icon:airplane"), "native \(native)")
             XCTAssertFalse(out.contains(IconExpansion.standInImage), "native \(native): no stand-in reaches the renderer")
@@ -77,7 +79,7 @@ final class IconExpansionTests: QuickJSTestCase {
         for native in [false, true] {
             let box = Box()
             let v = try validator(native: native, box: box, resolver: nil)
-            let out = v.processOps("[\(image(10, "icon:airplane"))]")
+            let out = v.processOps("[\(try image(10, "icon:airplane"))]")
             XCTAssertFalse(out.contains(Self.airplane), "native \(native)")
             XCTAssertFalse(out.contains("icon:airplane"), "native \(native) \(out.prefix(300))")
         }
@@ -94,7 +96,7 @@ final class IconExpansionTests: QuickJSTestCase {
             for native in [false, true] {
                 let box = Box()
                 let v = try validator(native: native, box: box, resolver: { _ in url })
-                let out = v.processOps("[\(image(10, "icon:airplane")),{\"op\":\"style\",\"id\":10,\"name\":\"background\",\"value\":\"url(icon:airplane)\",\"important\":false}]")
+                let out = v.processOps("[\(try image(10, "icon:airplane")),{\"op\":\"style\",\"id\":10,\"name\":\"background\",\"value\":\"url(icon:airplane)\",\"important\":false}]")
                 XCTAssertFalse(out.contains("evil.example") || out.contains("javascript:") || out.contains("text/html") || out.contains("onload") || out.contains("blob:"), "native \(native) \(url): \(out.prefix(300))")
             }
         }
@@ -111,7 +113,7 @@ final class IconExpansionTests: QuickJSTestCase {
             for native in [false, true] {
                 let box = Box()
                 let v = try validator(native: native, box: box, resolver: { _ in url })
-                let out = v.processOps("[\(image(10, "icon:x")),{\"op\":\"style\",\"id\":10,\"name\":\"background-image\",\"value\":\"url(icon:x)\",\"important\":false}]")
+                let out = v.processOps("[\(try image(10, "icon:x")),{\"op\":\"style\",\"id\":10,\"name\":\"background-image\",\"value\":\"url(icon:x)\",\"important\":false}]")
                 XCTAssertFalse(out.contains(url), "native \(native) \(url): \(out.prefix(300))")
                 XCTAssertFalse(out.contains(IconExpansion.standInImage), "native \(native): an unresolved token stays a blocked URL")
             }
@@ -124,7 +126,8 @@ final class IconExpansionTests: QuickJSTestCase {
         let long = "icon:" + String(repeating: "a", count: 300)
         let tricky = ["icon:../../etc/passwd", "icon:a\"b", "icon:a<b>", "icon:a b", "icon:a?x=1&y=<", "icon:%2e%2e", "icon:a\\u0000b", long, "icon:a?" + String(repeating: "q", count: 600), "icon:airplane?weight=bold"]
         _ = v.processOps("[{\"op\":\"el\",\"id\":30,\"tag\":\"div\",\"attrs\":{}},{\"op\":\"style\",\"id\":30,\"name\":\"background\",\"value\":\"url(\(long)) url(icon:a?\(String(repeating: "q", count: 600)))\",\"important\":false}]")
-        _ = v.processOps("[" + tricky.enumerated().map { image(10 + $0.offset, $0.element) }.joined(separator: ",") + "]")
+        let images = try tricky.enumerated().map { try image(10 + $0.offset, $0.element) }
+        _ = v.processOps("[" + images.joined(separator: ",") + "]")
         let grammar = try NSRegularExpression(pattern: "\\Aicon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?\\z", options: [.caseInsensitive])
         let asked = v.thread.sync { box.asked }
         XCTAssertFalse(asked.isEmpty)
@@ -145,7 +148,7 @@ final class IconExpansionTests: QuickJSTestCase {
             XCTAssertLessThanOrEqual(asked, IconExpansion.maxIconsPerBatch, "native \(native)")
             XCTAssertEqual(v.thread.sync { box.diags.filter { $0.hasPrefix("icon-limit|") }.count }, 1, "native \(native)")
             box.diags.removeAll()
-            let out = v.processOps("[\(image(11, "icon:airplane"))]")
+            let out = v.processOps("[\(try image(11, "icon:airplane"))]")
             XCTAssertTrue(out.contains(Self.airplane), "the budget is per batch")
         }
         let big = "data:image/png;base64," + String(repeating: "A", count: IconExpansion.maxURLBytes - 30)
@@ -163,7 +166,7 @@ final class IconExpansionTests: QuickJSTestCase {
         for native in [false, true] {
             let box = Box()
             let v = try validator(native: native, box: box)
-            let out = v.processOps("[\(image(10, "ICON:airplane")),\(image(11, "Icon:airplane")),{\"op\":\"el\",\"id\":12,\"tag\":\"div\",\"attrs\":{}},{\"op\":\"ins\",\"parent\":3,\"id\":12,\"before\":null},{\"op\":\"style\",\"id\":12,\"name\":\"background-image\",\"value\":\"url(ICON:airplane), url('Icon:airplane')\",\"important\":false}]")
+            let out = v.processOps("[\(try image(10, "ICON:airplane")),\(try image(11, "Icon:airplane")),{\"op\":\"el\",\"id\":12,\"tag\":\"div\",\"attrs\":{}},{\"op\":\"ins\",\"parent\":3,\"id\":12,\"before\":null},{\"op\":\"style\",\"id\":12,\"name\":\"background-image\",\"value\":\"url(ICON:airplane), url('Icon:airplane')\",\"important\":false}]")
             XCTAssertFalse(out.contains(Self.airplane), "native \(native) \(out.prefix(300))")
             XCTAssertEqual(v.thread.sync { box.asked }, [], "native \(native)")
             let css = v.processOps("[{\"op\":\"style\",\"id\":12,\"name\":\"background-image\",\"value\":\"URL(icon:airplane)\",\"important\":false}]")
@@ -240,13 +243,13 @@ final class IconExpansionTests: QuickJSTestCase {
     /// The batches of a widget that shows a 20 KB host icon in each place an icon can be: under strict none of them is
     /// past a cap (the widget sent a few bytes), while the same URL written by the widget itself is. `copies`: the URLs in
     /// the validated batch (a stylesheet's text node goes out as text before its `<style>` takes it, then as the sheet).
-    private func iconBatches(_ src: String) -> [(place: String, json: String, copies: Int)] {
+    private func iconBatches(_ src: String) throws -> [(place: String, json: String, copies: Int)] {
         let q = Self.quoted
         return [
-            ("img src", "[\(image(10, src))]", 1),
-            ("inline style", "[{\"op\":\"el\",\"id\":11,\"tag\":\"div\",\"attrs\":{\"style\":\(q("background-image:url(\(src));color:red"))}},{\"op\":\"ins\",\"parent\":3,\"id\":11,\"before\":null}]", 1),
-            ("style op", "[{\"op\":\"el\",\"id\":12,\"tag\":\"div\",\"attrs\":{}},{\"op\":\"ins\",\"parent\":3,\"id\":12,\"before\":null},{\"op\":\"style\",\"id\":12,\"name\":\"background-image\",\"value\":\(q("url(\(src))")),\"important\":false}]", 1),
-            ("stylesheet", "[{\"op\":\"el\",\"id\":13,\"tag\":\"style\",\"attrs\":{}},{\"op\":\"text\",\"id\":14,\"data\":\(q(".a{background-image:url(\(src))}.b{background-image:url('\(src)')}@media (prefers-color-scheme: dark){.a{color:red}}"))},{\"op\":\"ins\",\"parent\":13,\"id\":14,\"before\":null},{\"op\":\"ins\",\"parent\":3,\"id\":13,\"before\":null}]", 4),
+            ("img src", "[\(try image(10, src))]", 1),
+            ("inline style", "[{\"op\":\"el\",\"id\":11,\"tag\":\"div\",\"attrs\":{\"style\":\(try q("background-image:url(\(src));color:red"))}},{\"op\":\"ins\",\"parent\":3,\"id\":11,\"before\":null}]", 1),
+            ("style op", "[{\"op\":\"el\",\"id\":12,\"tag\":\"div\",\"attrs\":{}},{\"op\":\"ins\",\"parent\":3,\"id\":12,\"before\":null},{\"op\":\"style\",\"id\":12,\"name\":\"background-image\",\"value\":\(try q("url(\(src))")),\"important\":false}]", 1),
+            ("stylesheet", "[{\"op\":\"el\",\"id\":13,\"tag\":\"style\",\"attrs\":{}},{\"op\":\"text\",\"id\":14,\"data\":\(try q(".a{background-image:url(\(src))}.b{background-image:url('\(src)')}@media (prefers-color-scheme: dark){.a{color:red}}"))},{\"op\":\"ins\",\"parent\":13,\"id\":14,\"before\":null},{\"op\":\"ins\",\"parent\":3,\"id\":13,\"before\":null}]", 4),
         ]
     }
 
@@ -257,7 +260,7 @@ final class IconExpansionTests: QuickJSTestCase {
                 let tag = "\(policy.rawValue) native \(native)"
                 let box = Box()
                 let v = try validator(native: native, box: box, policy: policy)
-                for batch in iconBatches("icon:big") {
+                for batch in try iconBatches("icon:big") {
                     let out = v.processOps(batch.json)
                     XCTAssertNil(v.stopped, "\(tag) \(batch.place): \(box.diags.suffix(3))")
                     XCTAssertEqual(Self.count(Self.big, in: out), batch.copies, "\(tag) \(batch.place): \(out.replacingOccurrences(of: Self.big, with: "BIG").prefix(1500))")
@@ -269,7 +272,7 @@ final class IconExpansionTests: QuickJSTestCase {
                 XCTAssertFalse(box.diags.contains { $0.hasPrefix("limit|") || $0.hasPrefix("icon-limit|") }, "\(tag): \(box.diags)")
 
                 // The caps are in force: the same URL written by the widget stops it under strict, each place on its own.
-                for batch in iconBatches(Self.big) {
+                for batch in try iconBatches(Self.big) {
                     let own = try validator(native: native, box: Box(), policy: policy, resolver: nil)
                     let out = own.processOps(batch.json)
                     if policy == .strict {
@@ -286,7 +289,7 @@ final class IconExpansionTests: QuickJSTestCase {
     func testTheWidgetsOwnOverCapAttributeStillStops() throws {
         let style = "background-image:url(icon:airplane);" + String(repeating: "color:red;", count: 820)
         XCTAssertGreaterThan(style.utf16.count, 8192)
-        let batch = "[{\"op\":\"el\",\"id\":11,\"tag\":\"div\",\"attrs\":{\"style\":\(Self.quoted(style))}},{\"op\":\"ins\",\"parent\":3,\"id\":11,\"before\":null}]"
+        let batch = "[{\"op\":\"el\",\"id\":11,\"tag\":\"div\",\"attrs\":{\"style\":\(try Self.quoted(style))}},{\"op\":\"ins\",\"parent\":3,\"id\":11,\"before\":null}]"
         for policy in [SandboxPolicy.strict, .compat] {
             for native in [false, true] {
                 let box = Box()
@@ -309,8 +312,8 @@ final class IconExpansionTests: QuickJSTestCase {
         for native in [false, true] {
             let box = Box()
             let v = try validator(native: native, box: box, policy: .strict)
-            _ = v.processOps("[\(image(10, "icon:airplane"))]")
-            let out = v.processOps("[\(image(11, forged)),{\"op\":\"style\",\"id\":11,\"name\":\"background-image\",\"value\":\(Self.quoted("url(\(forged))")),\"important\":false}]")
+            _ = v.processOps("[\(try image(10, "icon:airplane"))]")
+            let out = v.processOps("[\(try image(11, forged)),{\"op\":\"style\",\"id\":11,\"name\":\"background-image\",\"value\":\(try Self.quoted("url(\(forged))")),\"important\":false}]")
             XCTAssertEqual(Self.count(forged, in: out), 2, "native \(native): \(out.prefix(400))")
             XCTAssertFalse(out.contains(Self.airplane), "native \(native)")
         }
@@ -375,15 +378,15 @@ final class IconExpansionTests: QuickJSTestCase {
     func testTypedOpsOfTheBundleGetTheHostsURL() throws {
         let box = Box()
         let v = try validator(native: false, box: box, policy: .strict)
-        let batch = v.processOpsForRenderer("[\(image(10, "icon:big"))]", typed: true)
+        let batch = v.processOpsForRenderer("[\(try image(10, "icon:big"))]", typed: true)
         guard case .ops(let ops) = batch else { return XCTFail("\(batch)") }
         XCTAssertEqual(ops.first { $0.kind == .element }?.attributes.first { $0.name == "src" }?.value, Self.big)
         XCTAssertNil(v.stopped)
     }
 
-    private func render(_ html: String, options: WidgetHost.Options) -> (RecordingRenderer, WidgetHost) {
+    private func render(_ html: String, options: WidgetHost.Options) throws -> (RecordingRenderer, WidgetHost) {
         let renderer = RecordingRenderer()
-        let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
         let deadline = Date().addingTimeInterval(10)
         while !(renderer.messages.joined().contains("\"img\"") || host.diagnostics.dead != nil) && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -392,7 +395,7 @@ final class IconExpansionTests: QuickJSTestCase {
         return (renderer, host)
     }
 
-    func testTheHostResolverReachesARunningWidget() {
+    func testTheHostResolverReachesARunningWidget() throws {
         let html = "<img id=a src=\"icon:airplane\"><div id=b></div><script>document.getElementById('b').style.backgroundImage = 'url(icon:airplane?weight=bold)'; const i = document.createElement('img'); i.src = 'icon:airplane'; document.body.appendChild(i);</script>"
         for binary in [false, true] {
             var asked: [String] = []
@@ -400,7 +403,7 @@ final class IconExpansionTests: QuickJSTestCase {
             var options = WidgetHost.Options()
             if binary { options.features = ["binaryOps"] }
             options.assetResolver = { icon in lock.withLock { asked.append(icon) }; return Self.stubResolver(icon) }
-            let (renderer, host) = render(html, options: options)
+            let (renderer, host) = try render(html, options: options)
             let sent = renderer.messages.joined()
             XCTAssertTrue(sent.contains(Self.airplane), "binary \(binary): \(sent.prefix(400))")
             XCTAssertFalse(sent.contains("[\"src\",\"icon:") || sent.contains("\"value\":\"url(icon:"), "binary \(binary)")
@@ -411,7 +414,7 @@ final class IconExpansionTests: QuickJSTestCase {
 
             var plain = WidgetHost.Options()
             if binary { plain.features = ["binaryOps"] }
-            let (without, other) = render(html, options: plain)
+            let (without, other) = try render(html, options: plain)
             XCTAssertFalse(without.messages.joined().contains(Self.airplane), "binary \(binary)")
             other.destroy()
         }
@@ -419,14 +422,14 @@ final class IconExpansionTests: QuickJSTestCase {
 
     /// A running widget under strict (the host's default) with a 20 KB host icon in an `<img src>`, an inline style, a
     /// style property and a stylesheet: it is not stopped, and the renderer gets the host's URL in each.
-    func testARunningWidgetIsNotStoppedForTheHostsIconBytes() {
+    func testARunningWidgetIsNotStoppedForTheHostsIconBytes() throws {
         let html = "<style>.s{background-image:url(icon:big)}.t{background-image:url('icon:big')}</style><div class=s style=\"background-image:url(icon:big)\"></div><div id=b></div><script>document.getElementById('b').style.backgroundImage = 'url(icon:big)'; const i = document.createElement('img'); i.src = 'icon:big'; document.body.appendChild(i);</script>"
         for binary in [false, true] {
             var options = WidgetHost.Options()
             XCTAssertEqual(options.policy, .strict)
             if binary { options.features = ["binaryOps"] }
             options.assetResolver = Self.stubResolver
-            let (renderer, host) = render(html, options: options)
+            let (renderer, host) = try render(html, options: options)
             let sent = renderer.messages.joined()
             XCTAssertNil(host.diagnostics.dead, "binary \(binary)")
             XCTAssertGreaterThanOrEqual(Self.count(Self.big, in: sent), 5, "binary \(binary): \(sent.prefix(400))")

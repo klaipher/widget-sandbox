@@ -9,11 +9,11 @@ final class AttackCorpusNativeModelTests: QuickJSTestCase {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("corpus/attacks")
 
-    private func run(_ html: String, features: Set<String>) -> RecordingRenderer {
+    private func run(_ html: String, features: Set<String>) throws -> RecordingRenderer {
         let renderer = RecordingRenderer()
         var options = WidgetHost.Options()
         options.features = features
-        let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
         let deadline = Date().addingTimeInterval(3)
         while !(host.diagnostics.rendered || host.diagnostics.dead != nil) && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -23,10 +23,10 @@ final class AttackCorpusNativeModelTests: QuickJSTestCase {
         return renderer
     }
 
-    private func needles(_ renderer: RecordingRenderer) -> Set<String> {
+    private func needles(_ renderer: RecordingRenderer) throws -> Set<String> {
         var found = Set<String>()
         for message in renderer.messages.dropFirst(2) {
-            let lower = HostOpsAttackTests.withoutTextData(message).lowercased()
+            let lower = try HostOpsAttackTests.withoutTextData(message).lowercased()
             for needle in HostOpsAttackTests.forbidden where lower.contains(needle) { found.insert(needle) }
         }
         return found
@@ -45,7 +45,7 @@ final class AttackCorpusNativeModelTests: QuickJSTestCase {
     /// Canvas words and binary batches through the native model give the renderer exactly
     /// what the JSON path through the script validator gives it, under the strict budgets
     /// (a canvas string just under the 32 KB cap; past it the widget stops: StrictLimitsTests).
-    func testCanvasWordsAndStrictBudgetsMatchTheScriptValidator() {
+    func testCanvasWordsAndStrictBudgetsMatchTheScriptValidator() throws {
         let html = """
             <canvas id="c" width="200" height="100"></canvas><p id="p" data-x="\(String(repeating: "\u{4E2D}", count: 6000))"></p><p id="q"></p><script>
             var c = document.getElementById('c').getContext('2d');
@@ -59,8 +59,8 @@ final class AttackCorpusNativeModelTests: QuickJSTestCase {
             setTimeout(function () { c.clearRect(0, 0, 10, 10); c.fillText('later', 1, 1); }, 1);
             </script>
             """
-        let viaJSON = validatedOps(run(html, features: []))
-        let viaNative = validatedOps(run(html, features: ["binaryOps", "canvasWords"]))
+        let viaJSON = validatedOps(try run(html, features: []))
+        let viaNative = validatedOps(try run(html, features: ["binaryOps", "canvasWords"]))
         XCTAssertGreaterThan(viaJSON.count, 5)
         XCTAssertTrue(viaJSON.description.contains("fillText"))
         XCTAssertEqual(viaNative, viaJSON)
@@ -73,9 +73,9 @@ final class AttackCorpusNativeModelTests: QuickJSTestCase {
         var compared = 0
         for file in files {
             let html = try String(contentsOf: Self.attacks.appendingPathComponent(file), encoding: .utf8)
-            let viaJSON = needles(run(html, features: []))
-            let viaNative = run(html, features: ["binaryOps", "canvasWords", "webAnimations"])
-            let extra = needles(viaNative).subtracting(viaJSON)
+            let viaJSON = try needles(try run(html, features: []))
+            let viaNative = try run(html, features: ["binaryOps", "canvasWords", "webAnimations"])
+            let extra = try needles(viaNative).subtracting(viaJSON)
             XCTAssertTrue(extra.isEmpty, "\(file): the native model let through \(extra.sorted())")
             compared += 1
         }

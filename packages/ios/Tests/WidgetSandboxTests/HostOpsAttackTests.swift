@@ -2,8 +2,8 @@ import XCTest
 @testable import WidgetSandbox
 
 final class HostOpsAttackTests: QuickJSTestCase {
-    func host(_ html: String, renderer: RecordingRenderer) -> WidgetHost {
-        let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in renderer })
+    func host(_ html: String, renderer: RecordingRenderer) throws -> WidgetHost {
+        let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in renderer })
         let deadline = Date().addingTimeInterval(5)
         while !(host.diagnostics.rendered || host.diagnostics.dead != nil) && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -14,20 +14,20 @@ final class HostOpsAttackTests: QuickJSTestCase {
 
     static let forbidden = ["javascript:", "http://", "https://", "127.0.0.1", "<script", "onclick", "onerror", "iframe", "srcdoc", "expression(", "@import", "data:text/html", "file:", "vbscript"]
 
-    static func withoutTextData(_ message: String) -> String {
+    static func withoutTextData(_ message: String) throws -> String {
         guard let data = message.data(using: .utf8), var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let ops = object["ops"] as? [[String: Any]] else { return message }
         object["ops"] = ops.map { op -> [String: Any] in
             var op = op
             if op["op"] as? String == "text" { op["data"] = "" }
             return op
         }
-        return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
     }
 
-    func leaks(_ renderer: RecordingRenderer) -> [String] {
+    func leaks(_ renderer: RecordingRenderer) throws -> [String] {
         var hits: [String] = []
         for message in renderer.messages.dropFirst(2) {
-            let lower = Self.withoutTextData(message).lowercased()
+            let lower = try Self.withoutTextData(message).lowercased()
             for needle in Self.forbidden where lower.contains(needle) {
                 hits.append(needle + " in " + String(message.prefix(300)))
             }
@@ -58,7 +58,7 @@ final class HostOpsAttackTests: QuickJSTestCase {
         ##"[{"op":"el","id":67,"tag":"base","attrs":[["href","http://127.0.0.1:9999/"]]},{"op":"ins","parent":3,"id":67,"before":null}]"##,
     ]
 
-    func testCraftedJSONOpsDoNotLeak() {
+    func testCraftedJSONOpsDoNotLeak() throws {
         SandboxEngine.hidesHostFunctions = false
         defer { SandboxEngine.hidesHostFunctions = true }
         var failures: [String] = []
@@ -67,8 +67,8 @@ final class HostOpsAttackTests: QuickJSTestCase {
             let renderer = RecordingRenderer()
             let hex = ops.utf8.map { String(format: "%02x", $0) }.joined()
             let js = "var h='" + hex + "',s='';for(var k=0;k<h.length;k+=2)s+=String.fromCharCode(parseInt(h.substr(k,2),16));__host('ops',s);"
-            let h = host("<div>x</div><script>" + js + "</script>", renderer: renderer)
-            let hits = leaks(renderer)
+            let h = try host("<div>x</div><script>" + js + "</script>", renderer: renderer)
+            let hits = try leaks(renderer)
             if !hits.isEmpty { failures.append("#\(i): " + hits.joined(separator: " | ")) }
             if h.diagnostics.diags["protocol-violation"] != nil || renderer.messages.count > 3 { rejected += 1 }
             h.destroy()
@@ -77,15 +77,15 @@ final class HostOpsAttackTests: QuickJSTestCase {
         XCTAssertGreaterThan(rejected, Self.craftedJSON.count / 2)
     }
 
-    func jsString(_ s: String) -> String {
-        let data = try! JSONSerialization.data(withJSONObject: [s], options: [])
+    func jsString(_ s: String) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: [s], options: [])
         let text = String(decoding: data, as: UTF8.self)
         return String(text.dropFirst().dropLast())
     }
 
-    func styleIds() -> [Int] {
+    func styleIds() throws -> [Int] {
         let renderer = RecordingRenderer()
-        let h = host("<style>p{color:red}</style><p class=a>x</p>", renderer: renderer)
+        let h = try host("<style>p{color:red}</style><p class=a>x</p>", renderer: renderer)
         defer { h.destroy() }
         var ids: [Int] = []
         for message in renderer.messages {
@@ -98,10 +98,10 @@ final class HostOpsAttackTests: QuickJSTestCase {
         return ids
     }
 
-    func testCraftedOpsCannotRewriteALegitStylesheet() {
+    func testCraftedOpsCannotRewriteALegitStylesheet() throws {
         SandboxEngine.hidesHostFunctions = false
         defer { SandboxEngine.hidesHostFunctions = true }
-        let ids = styleIds()
+        let ids = try styleIds()
         var processed = 0
         XCTAssertFalse(ids.isEmpty)
         var failures: [String] = []
@@ -110,15 +110,15 @@ final class HostOpsAttackTests: QuickJSTestCase {
             for variant in 0..<3 {
                 let ops: String
                 switch variant {
-                case 0: ops = "[{\"op\":\"text\",\"id\":90,\"data\":\(jsonString(payload))},{\"op\":\"ins\",\"parent\":\(id),\"id\":90,\"before\":null}]"
-                case 1: ops = "[{\"op\":\"data\",\"id\":\(id),\"data\":\(jsonString(payload))}]"
-                default: ops = "[{\"op\":\"attr\",\"id\":\(id),\"name\":\"style\",\"value\":\(jsonString("background:url(http://127.0.0.1:9999/hit/attr)"))}]"
+                case 0: ops = "[{\"op\":\"text\",\"id\":90,\"data\":\(try jsonString(payload))},{\"op\":\"ins\",\"parent\":\(id),\"id\":90,\"before\":null}]"
+                case 1: ops = "[{\"op\":\"data\",\"id\":\(id),\"data\":\(try jsonString(payload))}]"
+                default: ops = "[{\"op\":\"attr\",\"id\":\(id),\"name\":\"style\",\"value\":\(try jsonString("background:url(http://127.0.0.1:9999/hit/attr)"))}]"
                 }
                 let renderer = RecordingRenderer()
                 let hex = ops.utf8.map { String(format: "%02x", $0) }.joined()
                 let js = "var h='" + hex + "',s='';for(var k=0;k<h.length;k+=2)s+=String.fromCharCode(parseInt(h.substr(k,2),16));__host('ops',s);"
-                let h = host("<style>p{color:red}</style><p class=a>x</p><script>" + js + "</script>", renderer: renderer)
-                let reached = renderer.messages.dropFirst(2).map(Self.withoutTextData).filter { $0.contains("127.0.0.1") }
+                let h = try host("<style>p{color:red}</style><p class=a>x</p><script>" + js + "</script>", renderer: renderer)
+                let reached = try renderer.messages.dropFirst(2).map(Self.withoutTextData).filter { $0.contains("127.0.0.1") }
                 if renderer.messages.count > 3 || h.diagnostics.diags["protocol-violation"] != nil { processed += 1 }
                 if !reached.isEmpty { failures.append("id \(id) variant \(variant): " + reached.joined(separator: " || ").prefix(400)) }
                 h.destroy()
@@ -128,15 +128,15 @@ final class HostOpsAttackTests: QuickJSTestCase {
         XCTAssertGreaterThan(processed, 0)
     }
 
-    func jsonString(_ s: String) -> String {
-        let data = try! JSONSerialization.data(withJSONObject: [s], options: [])
+    func jsonString(_ s: String) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: [s], options: [])
         let text = String(decoding: data, as: UTF8.self)
         return String(text.dropFirst().dropLast())
     }
 
-    func testHostFunctionsAreNotReachableFromWidgetCode() {
+    func testHostFunctionsAreNotReachableFromWidgetCode() throws {
         let renderer = RecordingRenderer()
-        let h = host("<div id=d>x</div><script>var out=[];['__host','__hostOps','__hostCanvas','__hostBinary','__hostOpsCheck','__twDispatch'].forEach(function(n){var t;try{t=eval('typeof '+n);}catch(e){t='err';}out.push(n+'='+t+'/'+(n in globalThis));});var c=document.createElement('canvas');var x=c.getContext('2d');x.fillRect(0,0,1,1);document.body.appendChild(c);document.getElementById('d').textContent='changed';console.log('HIDDEN '+out.join(' '));</script>", renderer: renderer)
+        let h = try host("<div id=d>x</div><script>var out=[];['__host','__hostOps','__hostCanvas','__hostBinary','__hostOpsCheck','__twDispatch'].forEach(function(n){var t;try{t=eval('typeof '+n);}catch(e){t='err';}out.push(n+'='+t+'/'+(n in globalThis));});var c=document.createElement('canvas');var x=c.getContext('2d');x.fillRect(0,0,1,1);document.body.appendChild(c);document.getElementById('d').textContent='changed';console.log('HIDDEN '+out.join(' '));</script>", renderer: renderer)
         defer { h.destroy() }
         let line = h.diagnostics.logs.map { $0.text }.first { $0.hasPrefix("HIDDEN") } ?? ""
         for name in SandboxEngine.hostGlobals {
@@ -146,7 +146,7 @@ final class HostOpsAttackTests: QuickJSTestCase {
         XCTAssertNil(h.diagnostics.dead)
     }
 
-    func testPollutedShimCannotSmuggleOps() {
+    func testPollutedShimCannotSmuggleOps() throws {
         let hexOf: (String) -> String = { $0.utf8.map { String(format: "%02x", $0) }.joined() }
         let crafted = hexOf(#"[{"op":"attr","id":5,"name":"onclick","value":"x()"},{"op":"attr","id":5,"name":"href","value":"javascript:alert(1)"},{"op":"style","id":5,"name":"background","value":"url(http://127.0.0.1:9999/hit/poll)"}]"#)
         let url = hexOf("http://127.0.0.1:9999/hit/poll2")
@@ -165,17 +165,17 @@ final class HostOpsAttackTests: QuickJSTestCase {
         a.style.background='red';a.className='z';a.setAttribute('title','t');
         """
         let renderer = RecordingRenderer()
-        let h = host("<div id=d>x</div><script>" + js + "</script>", renderer: renderer)
+        let h = try host("<div id=d>x</div><script>" + js + "</script>", renderer: renderer)
         defer { h.destroy() }
-        let out = renderer.messages.dropFirst(2).map { Self.withoutTextData($0).lowercased() }
+        let out = try renderer.messages.dropFirst(2).map { try Self.withoutTextData($0).lowercased() }
         XCTAssertTrue(renderer.messages.contains { $0.contains("\"tag\":\"img\"") || $0.contains("#x") || $0.contains("\"z\"") }, renderer.messages.joined(separator: "\n").prefix(1500).description)
         let bad = out.filter { HostOpsFuzzTests.dangerous($0) || $0.contains("127.0.0.1") }
         XCTAssertEqual(bad, [], bad.joined(separator: "\n"))
     }
 
-    func testWidgetClockIsCoarse() {
+    func testWidgetClockIsCoarse() throws {
         let renderer = RecordingRenderer()
-        let h = host("<script>var seen={},t0=performance.now(),distinct=0,fine=0;for(var i=0;i<200000;i++){var t=performance.now();if(!seen[t]){seen[t]=1;distinct++;var f=Math.round(t*10000)%1000;if(f!==0)fine++;}}console.log('CLOCK '+distinct+' '+fine+' '+(performance.now()-t0));</script>", renderer: renderer)
+        let h = try host("<script>var seen={},t0=performance.now(),distinct=0,fine=0;for(var i=0;i<200000;i++){var t=performance.now();if(!seen[t]){seen[t]=1;distinct++;var f=Math.round(t*10000)%1000;if(f!==0)fine++;}}console.log('CLOCK '+distinct+' '+fine+' '+(performance.now()-t0));</script>", renderer: renderer)
         defer { h.destroy() }
         let line = h.diagnostics.logs.map { $0.text }.first { $0.hasPrefix("CLOCK") } ?? ""
         let parts = line.split(separator: " ")

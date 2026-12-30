@@ -32,11 +32,11 @@ final class IconExpansion {
     /// (`maxIconsPerWidget` < 1000).
     static let indexDigits = 3
 
-    private static let attribute = try! NSRegularExpression(pattern: "(\"(?!data\"|text\")[A-Za-z_:-]{1,32}\":\")(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)(?=\")")
-    private static let url = try! NSRegularExpression(pattern: "((?i:url)\\((?:\\\\?[\"'])?\\s*)(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)")
-    private static let fieldValue = try! NSRegularExpression(pattern: "\\Aicon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?\\z")
-    private static let fieldKey = try! NSRegularExpression(pattern: "\\A[A-Za-z_:-]{1,32}\\z")
-    private static let rawURL = try! NSRegularExpression(pattern: "((?i:url)\\((?:[\"'])?\\p{Z}*)(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)")
+    private static let attribute = compiledPattern("(\"(?!data\"|text\")[A-Za-z_:-]{1,32}\":\")(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)(?=\")")
+    private static let url = compiledPattern("((?i:url)\\((?:\\\\?[\"'])?\\s*)(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)")
+    private static let fieldValue = compiledPattern("\\Aicon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?\\z")
+    private static let fieldKey = compiledPattern("\\A[A-Za-z_:-]{1,32}\\z")
+    private static let rawURL = compiledPattern("((?i:url)\\((?:[\"'])?\\p{Z}*)(icon:[A-Za-z0-9_.-]{0,96}(?:\\?[A-Za-z0-9=&.%#_-]{0,400})?)")
 
     private let resolver: WidgetAssetResolver
     /// The profile's image types (the validator's tables), asked for once, at the first answer: an answer of another
@@ -315,11 +315,13 @@ final class IconExpansion {
         return false
     }
 
-    private static func matches(_ regex: NSRegularExpression, _ s: String) -> Bool {
-        regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+    private static func matches(_ regex: NSRegularExpression?, _ s: String) -> Bool {
+        guard let regex else { return false }
+        return regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
     }
 
-    private func replace(_ regex: NSRegularExpression, in text: String) -> String {
+    private func replace(_ regex: NSRegularExpression?, in text: String) -> String {
+        guard let regex else { return text }
         let ns = text as NSString
         var out = ""
         var last = 0

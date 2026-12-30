@@ -200,7 +200,7 @@ public final class SandboxEngine {
     #endif
 
     public var isRemote: Bool { remote != nil }
-    private var js: QuickJSContext!
+    private var js: QuickJSContext?
     /// Set by `prewarm()`: the runtime exists and the sandbox bundle has been evaluated, no widget yet.
     private var prewarmed = false
     private var prewarmRequested = false
@@ -468,15 +468,19 @@ public final class SandboxEngine {
     /// The runtime, the two host functions and the sandbox bundle (ours, so its time is excluded from the widget's quota).
     private func createRuntime() {
         if js != nil { return }
-        js = QuickJSContext(memoryLimitBytes: config.memoryLimitBytes, maxStackBytes: JSThread.jsStackLimit, backend: backend)
+        let js = QuickJSContext(memoryLimitBytes: config.memoryLimitBytes, maxStackBytes: JSThread.jsStackLimit, backend: backend)
+        self.js = js
         // Fail closed: a boxed engine this build cannot provide never becomes a native one.
         if let reason = js.unavailableReason {
             if !dead && !prewarmFailed { kill("Engine fault: \(reason)") }
             return
         }
-        js.registerFunction("__host") { [unowned self] args in self.hostCall(kind: args.first ?? "", arg: args.count > 1 ? args[1] : "") }
+        js.registerFunction("__host") { [weak self] args in
+            guard let self else { return .null }
+            return self.hostCall(kind: args.first ?? "", arg: args.count > 1 ? args[1] : "") }
         if runtimeFeatures.contains("binaryOps") {
-            js.registerOpsFunction("__hostOps") { [unowned self] words, strings in
+            js.registerOpsFunction("__hostOps") { [weak self] words, strings in
+                guard let self else { return }
                 guard words.count >= 2, words.count <= BinaryOps.maxWords, strings.count <= BinaryOps.maxStringBytes else {
                     delegate?.engine(self, diag: "protocol-violation", detail: "binary ops batch too large")
                     return
@@ -491,16 +495,17 @@ public final class SandboxEngine {
             }
         }
         if runtimeFeatures.contains("canvasWords") {
-            js.registerWordsFunction("__hostCanvas") { [unowned self] key, words, strings in
+            js.registerWordsFunction("__hostCanvas") { [weak self] key, words, strings in
+                guard let self else { return }
                 guard key >= 0, key < Double(CanvasWords.maxPayloads), key == key.rounded(), stagedCanvas.count < CanvasWords.maxPayloads,
                       stagedWords + words.count <= CanvasWords.maxWords, let batch = CanvasWords.batch(words: words, strings: strings) else { return }
                 stagedWords += words.count
-                stagedCanvas[Int(key)] = batch
+                stagedCanvas[Int(saturating: key)] = batch
                 canvasWordPayloads += 1
             }
         }
-        js.registerFunction("__hostBinary") { [unowned self] _ in
-            guard let data = self.lastBinary else { return .null }
+        js.registerFunction("__hostBinary") { [weak self] _ in
+            guard let self, let data = self.lastBinary else { return .null }
             self.lastBinary = nil
             return .arrayBuffer(data)
         }
@@ -532,7 +537,7 @@ public final class SandboxEngine {
         started = true
         let wasPrewarmed = js != nil
         createRuntime()
-        if dead { return }
+        guard !dead, let js else { return }
         js.setMemoryLimit(config.memoryLimitBytes)
         if let bundleEval {
             unsafe delegate?.engine(self, diag: "boot", detail: String(format: "sandbox bundle eval %.0f ms (%@%@)", bundleEval.ms, bundleEval.how, wasPrewarmed ? ", prewarmed" : ""))
@@ -562,7 +567,7 @@ public final class SandboxEngine {
             let bootArg = Self.json(["html": self.html, "config": bootConfig])
             self.callTw("boot", bootArg)
             if !self.dead, let afterBoot = self.afterBoot {
-                afterBoot(self.js)
+                afterBoot(js)
             }
         }
         task("boot", sliceMs: config.cpuLimitMs) { self.callTw("loaded", "") }
@@ -649,7 +654,7 @@ public final class SandboxEngine {
             let wrapped = "(()=>{try{const r=(function(){\n" + code + "\n})();return JSON.stringify({ok:true,value:r===undefined?null:r});}catch(e){return JSON.stringify({ok:false,error:String(e&&e.stack||e)});}})()"
             self.task("trusted", sliceMs: self.config.cpuLimitMs) {
                 do {
-                    output = try self.js.evaluate(wrapped, filename: "trusted.js").string
+                    output = try self.js?.evaluate(wrapped, filename: "trusted.js").string
                 } catch {
                     self.handleError(error, where: "trusted.js")
                 }
@@ -809,7 +814,7 @@ public final class SandboxEngine {
             }
             guard self.js != nil else { return } // boot reads `visible` for the shim
             self.dispatch("visibility", "{\"visible\":\(v)}")
-            if !v, !self.dead { self.js.collectGarbage() }
+            if !v, !self.dead { self.js?.collectGarbage() }
             if v {
                 if self.frameWanted { self.frameWanted = false; self.delegate?.engineRequestsFrame(self) }
                 if !self.deferred.isEmpty { self.wake() }
@@ -851,7 +856,7 @@ public final class SandboxEngine {
             return true
         }
         if budget.shouldKill(now) {
-            unsafe kill(String(format: "CPU quota: throttled for %.1f s (%d ms per %d ms, cpuKillAfterMs=%d)", budget.throttledFor(now) / 1000, Int(config.cpuQuotaMs), Int(config.cpuQuotaWindowMs), Int(config.cpuKillAfterMs)))
+            unsafe kill(String(format: "CPU quota: throttled for %.1f s (%d ms per %d ms, cpuKillAfterMs=%d)", budget.throttledFor(now) / 1000, Int(saturating: config.cpuQuotaMs), Int(saturating: config.cpuQuotaWindowMs), Int(saturating: config.cpuKillAfterMs)))
             return true
         }
         defer_(kind, arg)
@@ -863,9 +868,9 @@ public final class SandboxEngine {
             throttledSinceDiag.removeAll()
             let window: String
             if case .run = js {
-                window = "\(Int(mainBudget.used(now))) ms of the \(Int(config.mainThreadQuotaMs)) ms per \(Int(config.cpuQuotaWindowMs)) ms main-thread budget used by layout queries and ops"
+                window = "\(Int(saturating: mainBudget.used(now))) ms of the \(Int(saturating: config.mainThreadQuotaMs)) ms per \(Int(saturating: config.cpuQuotaWindowMs)) ms main-thread budget used by layout queries and ops"
             } else {
-                window = "\(Int(budget.used(now))) ms of the \(Int(config.cpuQuotaMs)) ms per \(Int(config.cpuQuotaWindowMs)) ms budget used"
+                window = "\(Int(saturating: budget.used(now))) ms of the \(Int(saturating: config.cpuQuotaMs)) ms per \(Int(saturating: config.cpuQuotaWindowMs)) ms budget used"
             }
             delegate?.engine(self, diag: "cpu-throttled", detail: "deferred \(parts.joined(separator: ", ")): \(window)")
         }
@@ -992,7 +997,8 @@ public final class SandboxEngine {
         case "random":
             let n = min(max(Int(arg) ?? 0, 0), 65536)
             var bytes = [UInt8](repeating: 0, count: n)
-            _ = bytes.withUnsafeMutableBytes { unsafe SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }
+            let filled = bytes.withUnsafeMutableBytes { raw in unsafe raw.baseAddress.map { unsafe SecRandomCopyBytes(kSecRandomDefault, n, $0) == errSecSuccess } ?? true }
+            guard filled else { return .null }
             return .string("[" + bytes.map(String.init).joined(separator: ",") + "]")
         case "stat":
             if let s = Self.parse(arg) as? [String: Any] {
@@ -1213,7 +1219,7 @@ public final class SandboxEngine {
         }
         let (answer, binary) = delegate.engine(self, query: json)
         let dt = CACurrentMediaTime() - t0
-        js.deadline += dt // time spent waiting is not widget CPU time
+        js?.deadline += dt // time spent waiting is not widget CPU time
         taskWallEnd += dt
         stats.queries += 1
         stats.queryMs += dt * 1000
@@ -1222,7 +1228,7 @@ public final class SandboxEngine {
         queryLimitHit = CpuBudget.queryLimitHit(queries: taskQueries, queryMs: taskQueryMs)
         if queryLimitHit != nil {
             // The host answered every query, but this task has asked too many or held the renderer too long: interrupt it at the next poll.
-            js.cpuDeadline = -.infinity
+            js?.cpuDeadline = -.infinity
         }
         lastBinary = binary
         return answer
@@ -1257,22 +1263,22 @@ public final class SandboxEngine {
             return kill("\(CpuBudget.queryLimitReason(hit, kind: currentKind)) (\(location))")
         }
         if js?.interrupted == true, QuickJSContext.threadCPUTime() >= taskCpuEnd || ProcessInfo.processInfo.systemUptime >= taskWallEnd {
-            return kill("CPU limit exceeded: more than \(Int(max(Self.taskCpuLimitMs, currentSliceMs))) ms of scripts in one task (\(location))")
+            return kill("CPU limit exceeded: more than \(Int(saturating: max(Self.taskCpuLimitMs, currentSliceMs))) ms of scripts in one task (\(location))")
         }
         if js?.interrupted == true {
-            return kill("CPU limit exceeded: more than \(Int(currentSliceMs)) ms of continuous execution (\(location))")
+            return kill("CPU limit exceeded: more than \(Int(saturating: currentSliceMs)) ms of continuous execution (\(location))")
         }
         if text.lowercased().contains("out of memory") { return kill("Memory limit exceeded (\(config.memoryLimitBytes >> 20) MB)") }
         delegate?.engine(self, log: "error", text: String(("Uncaught " + text).prefix(4000)))
     }
 
     private func drainJobs() {
-        js.executePendingJobs { self.handleError($0, where: "promise job") }
+        js?.executePendingJobs { self.handleError($0, where: "promise job") }
     }
 
     @discardableResult
     private func callTw(_ kind: String, _ arg: String) -> String? {
-        if dead { return nil }
+        guard !dead, let js else { return nil }
         do {
             return try js.call("__twDispatch", [kind, arg]).string
         } catch {
@@ -1286,7 +1292,7 @@ public final class SandboxEngine {
             drainJobs()
             if dead { return }
             let more = callTw("endTick", "")
-            if more != "1" && !js.hasPendingJob { break }
+            if more != "1" && js?.hasPendingJob != true { break }
         }
     }
 
@@ -1300,6 +1306,7 @@ public final class SandboxEngine {
             if !prewarming { delegate?.engine(self, diag: "bundle-mismatch", detail: refusal) }
             return "failed"
         }
+        guard let js else { return "failed" }
         if let bytecode {
             do {
                 try js.evaluateBytecode(bytecode, source: source)
@@ -1317,7 +1324,7 @@ public final class SandboxEngine {
     }
 
     private func evalScript(_ code: String, filename: String, asModule: Bool = false) {
-        do { try js.evaluate(code, filename: filename, asModule: asModule) } catch { handleError(error, where: filename) }
+        do { try js?.evaluate(code, filename: filename, asModule: asModule) } catch { handleError(error, where: filename) }
     }
 
     private func pumpScripts() {
@@ -1345,6 +1352,7 @@ public final class SandboxEngine {
     /// of its own, all of them within the task's `taskCpuLimitMs` / `taskWallLimitMs`: a task of many scripts cannot
     /// hold the engine's thread past the service watchdog.
     private func resetDeadline() {
+        guard let js else { return }
         js.interrupted = false
         js.cpuDeadline = min(QuickJSContext.threadCPUTime() + currentSliceMs / 1000, taskCpuEnd)
         js.deadline = min(ProcessInfo.processInfo.systemUptime + max(currentSliceMs * Self.wallBackstopFactor, Self.wallBackstopMinMs) / 1000, taskWallEnd)
@@ -1376,7 +1384,7 @@ public final class SandboxEngine {
         body()
         if !dead { settle() }
         if !dead { pumpScripts() }
-        if !dead, js.hasPendingJob { scheduleJobs() }
+        if !dead, js?.hasPendingJob == true { scheduleJobs() }
         // Past the limit but done before the interrupt landed (a loop that ended on the error answers): stopped all the same.
         if !dead, let hit = queryLimitHit { kill(CpuBudget.queryLimitReason(hit, kind: kind)) }
         stats.tasks += 1
@@ -1389,7 +1397,7 @@ public final class SandboxEngine {
         let now = CACurrentMediaTime()
         if now - lastMemCheck > 1, !dead {
             lastMemCheck = now
-            stats.memoryBytes = js.memoryUsed
+            stats.memoryBytes = js?.memoryUsed ?? stats.memoryBytes
         }
         postStats(force: false)
     }
@@ -1989,8 +1997,8 @@ public final class SandboxResources: Sendable {
             return
         }
         self.init(sandboxBundle: sandbox, rendererBundle: renderer, validatorBundle: validator,
-                  sandboxBytecode: bundle.url(forResource: "sandbox-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "sandbox-bundle"),
-                  validatorBytecode: bundle.url(forResource: "validator-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "validator-bundle"))
+                  sandboxBytecode: bundle.url(forResource: "sandbox-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { return try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "sandbox-bundle"),
+                  validatorBytecode: bundle.url(forResource: "validator-bundle", withExtension: "qbc", subdirectory: "WidgetJS").flatMap { return try? Data(contentsOf: $0) } ?? QuickJSEngineRegistry.bytecode(named: "validator-bundle"))
     }
 
     private init(missing reason: String) {
@@ -2136,8 +2144,7 @@ enum IntlBridge {
         default: f.unitsStyle = .full
         }
         let unit = rawUnit.hasSuffix("s") ? String(rawUnit.dropLast()) : rawUnit
-        if value == value.rounded(), abs(value) < 1e9 {
-            let n = Int(value)
+        if abs(value) < 1e9, let n = Int(exactly: value) {
             var c = DateComponents()
             switch unit {
             case "second": c.second = n

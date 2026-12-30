@@ -15,9 +15,10 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
     private(set) var config: FeedConfig
     let autorun: Bool
     let dark: Bool
-    private(set) var model: FeedModel!
-    private var collectionView: UICollectionView!
-    private let layout = UICollectionViewFlowLayout()
+    /// An idle one until `buildModel` knows the width.
+    private(set) var model: FeedModel
+    private let layout: UICollectionViewFlowLayout
+    private let collectionView: UICollectionView
     private let statusLabel = UILabel()
     private let parkingView = UIView()
     private let hitches = HitchTracker()
@@ -47,6 +48,10 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         self.config = config
         self.autorun = autorun
         self.dark = dark
+        model = FeedModel(config: config, widgetWidth: 360, theme: dark ? "dark" : "light")
+        let layout = UICollectionViewFlowLayout()
+        self.layout = layout
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -70,7 +75,7 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         layout.scrollDirection = .vertical
         layout.minimumLineSpacing = Self.itemSpacing
         layout.sectionInset = UIEdgeInsets(top: 8, left: Self.horizontalInset, bottom: 8, right: Self.horizontalInset)
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        collectionView.frame = view.bounds
         collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         collectionView.backgroundColor = .clear
         collectionView.register(TextBubbleCell.self, forCellWithReuseIdentifier: "text")
@@ -88,8 +93,8 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         view.addSubview(statusLabel)
 
         RendererPool.shared.canRefill = { [weak self] in
-            guard let self, let cv = collectionView else { return true }
-            return !(cv.isDragging || cv.isDecelerating || scrollingProgrammatically)
+            guard let self else { return true }
+            return !(collectionView.isDragging || collectionView.isDecelerating || scrollingProgrammatically)
         }
         buildModel()
         memoryTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -185,7 +190,7 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
     }
 
     deinit {
-        model?.destroyAll()
+        model.destroyAll()
         RendererPool.shared.canRefill = { true }
     }
 
@@ -197,11 +202,13 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         let m = model.messages[indexPath.item]
         switch m.kind {
         case .text(let text):
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "text", for: indexPath) as! TextBubbleCell
+            let dequeued = collectionView.dequeueReusableCell(withReuseIdentifier: "text", for: indexPath)
+            guard let cell = dequeued as? TextBubbleCell else { return dequeued }
             cell.configure(text: text, bubbleWidth: bubbleWidth)
             return cell
         case .widget:
-            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "widget", for: indexPath) as! WidgetBubbleCell
+            let dequeued = collectionView.dequeueReusableCell(withReuseIdentifier: "widget", for: indexPath)
+            guard let cell = dequeued as? WidgetBubbleCell else { return dequeued }
             cell.messageId = m.id
             if let e = model.entry(m.id) { MainWork.shared.measure("cell-configure") { cell.configure(entry: e, snapshot: snapshot(e, for: cell), bubbleWidth: bubbleWidth, padding: bubblePadding, caption: caption(e)) } }
             return cell
@@ -318,7 +325,11 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
     func feedModel(_ model: FeedModel, statusChanged id: Int) {
         guard let item = model.messages.firstIndex(where: { $0.id == id }), let cell = collectionView.cellForItem(at: IndexPath(item: item, section: 0)) as? WidgetBubbleCell, let e = model.entry(id) else { return }
         cell.caption.text = caption(e)
-        if e.host == nil { cell.showSnapshot(snapshot(e, for: cell)) } else if cell.hostView !== e.host?.view { cell.attach(e.host!.view) }
+        if let host = e.host {
+            if cell.hostView !== host.view { cell.attach(host.view) }
+        } else {
+            cell.showSnapshot(snapshot(e, for: cell))
+        }
     }
 
     private func caption(_ e: FeedWidgetEntry) -> String {
@@ -326,7 +337,7 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         if e.host == nil { return e.snapshotOk ? "snapshot (runtime dropped)" : "runtime dropped" }
         let boot = "\(e.bootRenderer.title) · \(e.bootPooled ? "pooled" : "cold")"
         if e.hostile { return boot + " · hostile" + (e.throttled > 0 ? " · CPU deferred ×\(e.throttled)" : "") + (e.blocked > 0 ? " · blocked ×\(e.blocked)" : "") + (e.bootContentAt == nil ? " · booting" : "") }
-        guard let loaded = e.loadedAt, e.createdAt > 0 else { return boot + (e.bootContentAt != nil ? String(format: " · content in %.0f ms", (e.bootContentAt! - e.bootAt) * 1000) : " · booting") }
+        guard let loaded = e.loadedAt, e.createdAt > 0 else { return boot + (e.bootContentAt.map { String(format: " · content in %.0f ms", ($0 - e.bootAt) * 1000) } ?? " · booting") }
         var s = String(format: boot + " · loaded in %.0f ms", (loaded - e.createdAt) * 1000)
         if let d = e.displayedAt { s += String(format: " · %.0f ms after display", (loaded - d) * 1000) }
         if let c = e.firstContentAt { s += String(format: " · content at %.0f ms", (c - e.createdAt) * 1000) }
@@ -390,18 +401,22 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
     @MainActor
     private func run() async {
         running = true
-        hitches.begin("warm-up")
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        hitches.begin("scroll-down")
-        await scroll(to: .bottom)
-        hitches.begin("pause-bottom")
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        hitches.begin("scroll-up")
-        await scroll(to: .top)
-        hitches.begin("settle")
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        do {
+            hitches.begin("warm-up")
+            try await Task.sleep(for: .seconds(1))
+            hitches.begin("scroll-down")
+            try await scroll(to: .bottom)
+            hitches.begin("pause-bottom")
+            try await Task.sleep(for: .seconds(1.5))
+            hitches.begin("scroll-up")
+            try await scroll(to: .top)
+            hitches.begin("settle")
+            try await Task.sleep(for: .seconds(1.5))
+        } catch {
+            return // stopped: `rebuild` and `toggleAutoScroll` have reset the state, and a new run may be on
+        }
         hitches.stop()
-        if !Task.isCancelled { finish() }
+        finish()
         running = false
         scrollTask = nil
     }
@@ -409,8 +424,9 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
     private enum Edge { case top, bottom }
 
     @MainActor
-    private func scroll(to edge: Edge) async {
-        let cv = collectionView!
+    private func scroll(to edge: Edge) async throws {
+        let cv = collectionView
+        defer { scrollingProgrammatically = false }
         let page = cv.bounds.height - cv.adjustedContentInset.top - cv.adjustedContentInset.bottom
         let minY = -cv.adjustedContentInset.top
         let maxY = max(minY, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
@@ -422,10 +438,8 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
             let dir: CGFloat = edge == .bottom ? 1 : -1
             var last = CACurrentMediaTime()
             scrollingProgrammatically = true
-            defer { scrollingProgrammatically = false }
             while (edge == .bottom && y < maxY - 0.5) || (edge == .top && y > minY + 0.5) {
-                if Task.isCancelled { return }
-                try? await Task.sleep(nanoseconds: 8_000_000)
+                try await Task.sleep(nanoseconds: 8_000_000)
                 let now = CACurrentMediaTime()
                 y += dir * speed * CGFloat(now - last)
                 last = now
@@ -438,7 +452,7 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
         // Step: one screen per flick, then a pause as if reading.
         var guardCount = 0
         while guardCount < 400 {
-            if Task.isCancelled { return }
+            try Task.checkCancellation()
             guardCount += 1
             let maxYNow = max(minY, cv.contentSize.height - cv.bounds.height + cv.adjustedContentInset.bottom)
             let y = cv.contentOffset.y
@@ -446,9 +460,9 @@ final class ChatFeedViewController: UIViewController, UICollectionViewDataSource
             if abs(target - y) < 1 { break }
             scrollingProgrammatically = true
             cv.setContentOffset(CGPoint(x: 0, y: target), animated: true)
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            try await Task.sleep(nanoseconds: 350_000_000)
             scrollingProgrammatically = false
-            try? await Task.sleep(nanoseconds: 900_000_000)
+            try await Task.sleep(nanoseconds: 900_000_000)
         }
     }
 

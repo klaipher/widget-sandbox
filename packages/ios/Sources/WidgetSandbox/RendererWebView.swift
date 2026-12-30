@@ -12,7 +12,6 @@
 // context menu, file panels) differ per platform.
 
 public import Foundation
-import Security
 public import WebKit
 #if canImport(UIKit)
 import UIKit
@@ -43,6 +42,12 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     private var schemeHandler: RendererSchemeHandler?
     private let messageHandler = WeakMessageHandler()
     private var documentLoaded = false
+
+    /// An origin of its own for every document. A UUID in this form always parses; were it ever not so, the web view gets
+    /// an empty file, never the renderer: the scheme handler serves `scheme` only.
+    private static func newDocumentURL() -> URL {
+        return URL(string: "\(scheme)://w-\(UUID().uuidString.lowercased())/") ?? URL(filePath: "/dev/null")
+    }
     private var buffered: [String] = []
     private var destroyed = false
 
@@ -50,7 +55,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     /// content controller, rule list, scheme handler); `.shared` reuses one set for every renderer.
     public init(rendererBundle: String, theme: String, environment: RendererEnvironment? = nil) {
         // Every widget gets its own origin: tgwidget://w-<uuid>/
-        documentURL = URL(string: "\(Self.scheme)://w-\(UUID().uuidString.lowercased())/")!
+        documentURL = Self.newDocumentURL()
         self.environment = environment
         self.rendererBundle = rendererBundle
         let nonce = Self.makeNonce()
@@ -196,7 +201,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         webView.stopLoading()
         webView.removeFromSuperview()
         environment.schemeHandler.unregister(url: documentURL)
-        documentURL = URL(string: "\(Self.scheme)://w-\(UUID().uuidString.lowercased())/")!
+        documentURL = Self.newDocumentURL()
         let nonce = Self.makeNonce()
         let csp = Self.csp(nonce: nonce)
         environment.schemeHandler.register(url: documentURL, html: Self.document(rendererJs: rendererBundle, nonce: nonce, csp: csp), csp: csp, owner: self)
@@ -269,10 +274,10 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         decisionHandler(navigationResponse.response.url == documentURL ? .allow : .cancel)
     }
 
-    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
         onDiag?("renderer", "document load failed: \(error.localizedDescription)")
     }
-    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: any Error) {
         onDiag?("renderer", "navigation failed: \(error.localizedDescription)")
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -316,8 +321,8 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     static func makeNonce() -> String {
-        var bytes = [UInt8](repeating: 0, count: 18)
-        _ = unsafe SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // The system's generator cannot fail; `SecRandomCopyBytes` can, and a nonce of zeros is one a widget knows.
+        let bytes = (0..<18).map { _ in UInt8.random(in: .min ... .max) }
         return Data(bytes).base64EncodedString().replacingOccurrences(of: "[+/=]", with: "x", options: .regularExpression)
     }
 
@@ -351,7 +356,13 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         ruleListWaiters.append(completion)
         if ruleListCompiling { return }
         ruleListCompiling = true
-        let store = WKContentRuleListStore.default()!
+        guard let store = WKContentRuleListStore.default() else {
+            ruleListCompiling = false
+            let waiters = ruleListWaiters
+            ruleListWaiters = []
+            waiters.forEach { $0(nil, "no content rule list store", "failed") }
+            return
+        }
         let finish = { (list: WKContentRuleList?, error: any Error?, source: String) in
             DispatchQueue.main.async {
                 cachedRuleList = list
@@ -415,7 +426,10 @@ final class RendererSchemeHandler: NSObject, WKURLSchemeHandler {
             "X-DNS-Prefetch-Control": "off",
             "Cache-Control": "no-store",
         ]
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return
+        }
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()

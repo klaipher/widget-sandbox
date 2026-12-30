@@ -63,88 +63,90 @@ final class RemoteEngineTests: QuickJSTestCase {
         func engine(_ engine: SandboxEngine, died reason: String) { died.append(reason) }
     }
 
-    private var channel: Channel!
-    private var engine: SandboxEngine!
-    private var delegate: Delegate!
-
-    private func make(context: WidgetContext = WidgetContext(canQuery: true), policy: SandboxPolicy = .strict) {
-        channel = Channel()
-        engine = SandboxEngine(remote: channel, features: [])
-        delegate = Delegate()
-        engine.delegate = delegate
+    private var _channel: Channel?
+    private var channel: Channel { get throws { try XCTUnwrap(_channel) } }
+    private var _engine: SandboxEngine?
+    private var engine: SandboxEngine { get throws { try XCTUnwrap(_engine) } }
+    private var _recorder: Delegate?
+    private var delegate: Delegate { get throws { try XCTUnwrap(_recorder) } }
+    private func make(context: WidgetContext = WidgetContext(canQuery: true), policy: SandboxPolicy = .strict) throws {
+        _channel = Channel()
+        _engine = SandboxEngine(remote: try channel, features: [])
+        _recorder = Delegate()
+        try engine.delegate = try delegate
         var config = SandboxConfig(innerWidth: 300, innerHeight: 200, devicePixelRatio: 2, theme: "light")
         config.context = context
         config.policy = policy
-        engine.start(html: "<p>x</p>", config: config)
-        settle()
+        try engine.start(html: "<p>x</p>", config: config)
+        try settle()
     }
 
-    private func settle() {
-        _ = engine.queue.sync { true }
+    private func settle() throws {
+        _ = try engine.queue.sync { true }
     }
 
-    private var sink: any SandboxRemoteSink { channel.sink! }
+    private var sink: any SandboxRemoteSink { get throws { try XCTUnwrap(channel.sink) } }
 
-    private func tap(_ gesture: Int) {
-        engine.activationEvent(json: "{\"type\":\"click\"}", gesture: gesture)
-        settle()
+    private func tap(_ gesture: Int) throws {
+        try engine.activationEvent(json: "{\"type\":\"click\"}", gesture: gesture)
+        try settle()
     }
 
-    func testInputsGoToTheChannelInOrder() {
-        make()
-        engine.event(json: "{}")
-        engine.frame(time: 1)
-        engine.viewport(innerWidth: 1, innerHeight: 2, dpr: 2)
-        engine.theme("dark")
-        engine.setVisible(false)
-        engine.setVisible(true)
-        engine.pressBegan()
-        engine.pressEnded()
-        settle()
-        XCTAssertEqual(channel.calls, ["start", "event", "frame", "viewport", "theme", "visible:false", "visible:true", "press", "release"])
+    func testInputsGoToTheChannelInOrder() throws {
+        try make()
+        try engine.event(json: "{}")
+        try engine.frame(time: 1)
+        try engine.viewport(innerWidth: 1, innerHeight: 2, dpr: 2)
+        try engine.theme("dark")
+        try engine.setVisible(false)
+        try engine.setVisible(true)
+        try engine.pressBegan()
+        try engine.pressEnded()
+        try settle()
+        XCTAssertEqual(try channel.calls, ["start", "event", "frame", "viewport", "theme", "visible:false", "visible:true", "press", "release"])
     }
 
-    func testForgedLinkWithoutATapIsRefused() {
-        make()
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
-        settle()
-        XCTAssertTrue(delegate.actions.isEmpty)
-        XCTAssertEqual(delegate.diags, ["activation-blocked"])
+    func testForgedLinkWithoutATapIsRefused() throws {
+        try make()
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
+        try settle()
+        XCTAssertTrue(try delegate.actions.isEmpty)
+        XCTAssertEqual(try delegate.diags, ["activation-blocked"])
     }
 
-    func testOneTapAllowsOnePrivilegedCall() {
-        make()
-        tap(1)
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/again\"]")
-        sink.remoteCopyText("secret")
-        settle()
-        XCTAssertEqual(delegate.actions, [.openLink(URL(string: "https://example.com/")!)])
-        XCTAssertTrue(delegate.copies.isEmpty)
-        tap(2)
-        sink.remoteCopyText("ok")
-        settle()
-        XCTAssertEqual(delegate.copies, ["ok"])
+    func testOneTapAllowsOnePrivilegedCall() throws {
+        try make()
+        try tap(1)
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/again\"]")
+        try sink.remoteCopyText("secret")
+        try settle()
+        XCTAssertEqual(try delegate.actions, [.openLink(try XCTUnwrap(URL(string: "https://example.com/")))])
+        XCTAssertTrue(try delegate.copies.isEmpty)
+        try tap(2)
+        try sink.remoteCopyText("ok")
+        try settle()
+        XCTAssertEqual(try delegate.copies, ["ok"])
     }
 
-    func testEachTapAllowsOneCallEvenWhenTheCallsArriveLater() {
-        make()
-        tap(1)
-        tap(2)
-        tap(2)
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/1\"]")
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/2\"]")
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/3\"]")
-        settle()
-        XCTAssertEqual(delegate.actions, [.openLink(URL(string: "https://example.com/1")!), .openLink(URL(string: "https://example.com/2")!)])
-        tap(1)
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/old\"]")
-        settle()
-        XCTAssertEqual(delegate.actions.count, 2, "a gesture older than a spent one grants nothing")
+    func testEachTapAllowsOneCallEvenWhenTheCallsArriveLater() throws {
+        try make()
+        try tap(1)
+        try tap(2)
+        try tap(2)
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/1\"]")
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/2\"]")
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/3\"]")
+        try settle()
+        XCTAssertEqual(try delegate.actions, [.openLink(try XCTUnwrap(URL(string: "https://example.com/1"))), .openLink(try XCTUnwrap(URL(string: "https://example.com/2")))])
+        try tap(1)
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/old\"]")
+        try settle()
+        XCTAssertEqual(try delegate.actions.count, 2, "a gesture older than a spent one grants nothing")
     }
 
-    func testDeathInsideATaskStillEndsTheTask() {
-        make()
+    func testDeathInsideATaskStillEndsTheTask() throws {
+        try make()
         final class Tasks: SandboxEngineDelegate {
             var events: [String] = []
             func engineTaskStarted(_ engine: SandboxEngine) { events.append("begin") }
@@ -162,228 +164,228 @@ final class RemoteEngineTests: QuickJSTestCase {
             func engine(_ engine: SandboxEngine, died reason: String) { events.append("died") }
         }
         let tasks = Tasks()
-        engine.delegate = tasks
-        sink.remoteTaskStarted()
-        sink.remoteOps("[]", canvas: [:])
-        sink.remoteDied("CPU")
-        sink.remoteTaskCompleted()
-        sink.remoteTaskStarted()
-        settle()
+        try engine.delegate = tasks
+        try sink.remoteTaskStarted()
+        try sink.remoteOps("[]", canvas: [:])
+        try sink.remoteDied("CPU")
+        try sink.remoteTaskCompleted()
+        try sink.remoteTaskStarted()
+        try settle()
         XCTAssertEqual(tasks.events, ["begin", "ops", "died", "end"])
-        make()
-        engine.delegate = tasks
+        try make()
+        try engine.delegate = tasks
         tasks.events = []
-        sink.remoteTaskStarted()
-        sink.remoteDisconnected()
-        settle()
+        try sink.remoteTaskStarted()
+        try sink.remoteDisconnected()
+        try settle()
         XCTAssertEqual(tasks.events, ["begin", "died", "end"])
     }
 
-    func testTapOnHiddenWidgetGrantsNothing() {
-        make()
-        engine.setVisible(false)
-        tap(1)
-        engine.setVisible(true)
-        sink.remoteBridge(method: "openTelegramLink", argsJson: "[\"https://t.me/durov\"]")
-        settle()
-        XCTAssertTrue(delegate.actions.isEmpty)
+    func testTapOnHiddenWidgetGrantsNothing() throws {
+        try make()
+        try engine.setVisible(false)
+        try tap(1)
+        try engine.setVisible(true)
+        try sink.remoteBridge(method: "openTelegramLink", argsJson: "[\"https://t.me/durov\"]")
+        try settle()
+        XCTAssertTrue(try delegate.actions.isEmpty)
     }
 
-    func testGrantExpires() {
-        make()
-        tap(1)
+    func testGrantExpires() throws {
+        try make()
+        try tap(1)
         Thread.sleep(forTimeInterval: SandboxEngine.remoteGrantWindowMs / 1000 + 0.1)
-        sink.remoteCopyText("late")
-        settle()
-        XCTAssertTrue(delegate.copies.isEmpty)
+        try sink.remoteCopyText("late")
+        try settle()
+        XCTAssertTrue(try delegate.copies.isEmpty)
     }
 
-    func testMalformedBridgeCallsAreRejected() {
-        make()
-        tap(1)
-        sink.remoteBridge(method: "openLink", argsJson: "[\"javascript:alert(1)\"]")
-        sink.remoteBridge(method: "openLink", argsJson: "not json")
-        sink.remoteBridge(method: "exec", argsJson: "[]")
-        sink.remoteBridge(method: "copyText", argsJson: "[\"x\"]")
-        sink.remoteBridge(method: "request", argsJson: "[1,\"x\"]")
-        settle()
-        XCTAssertTrue(delegate.actions.isEmpty)
-        XCTAssertTrue(delegate.copies.isEmpty)
-        XCTAssertTrue(delegate.requests.isEmpty)
-        XCTAssertEqual(delegate.diags.filter { $0 == "bridge-rejected" }.count, 5)
+    func testMalformedBridgeCallsAreRejected() throws {
+        try make()
+        try tap(1)
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"javascript:alert(1)\"]")
+        try sink.remoteBridge(method: "openLink", argsJson: "not json")
+        try sink.remoteBridge(method: "exec", argsJson: "[]")
+        try sink.remoteBridge(method: "copyText", argsJson: "[\"x\"]")
+        try sink.remoteBridge(method: "request", argsJson: "[1,\"x\"]")
+        try settle()
+        XCTAssertTrue(try delegate.actions.isEmpty)
+        XCTAssertTrue(try delegate.copies.isEmpty)
+        XCTAssertTrue(try delegate.requests.isEmpty)
+        XCTAssertEqual(try delegate.diags.filter { $0 == "bridge-rejected" }.count, 5)
     }
 
-    func testRequestWithoutCanQueryIsRefusedAndSettles() {
-        make(context: WidgetContext(canQuery: false))
-        tap(1)
-        sink.remoteRequest(id: 7, data: "x", wallet: false)
-        settle()
-        XCTAssertTrue(delegate.requests.isEmpty)
-        XCTAssertEqual(channel.answers.first?.0, 7)
-        XCTAssertEqual(channel.answers.first?.1, .failure(.notAllowed))
+    func testRequestWithoutCanQueryIsRefusedAndSettles() throws {
+        try make(context: WidgetContext(canQuery: false))
+        try tap(1)
+        try sink.remoteRequest(id: 7, data: "x", wallet: false)
+        try settle()
+        XCTAssertTrue(try delegate.requests.isEmpty)
+        XCTAssertEqual(try channel.answers.first?.0, 7)
+        XCTAssertEqual(try channel.answers.first?.1, .failure(.notAllowed))
     }
 
-    func testForegroundRequestNeedsATapAndOneInFlight() {
-        make()
-        sink.remoteRequest(id: 1, data: "no tap", wallet: false)
-        settle()
-        XCTAssertTrue(delegate.requests.isEmpty)
-        XCTAssertEqual(channel.answers.last?.1, .failure(.rateLimited))
-        tap(1)
-        sink.remoteRequest(id: 2, data: "tapped", wallet: false)
-        sink.remoteRequest(id: 3, data: "second", wallet: false)
-        settle()
-        XCTAssertEqual(delegate.requests.map { $0.0.data }, ["tapped"])
-        XCTAssertEqual(channel.answers.last?.0, 3)
-        delegate.requests[0].1(.success(WidgetRequestAnswer(result: "done")))
-        settle()
-        XCTAssertEqual(channel.answers.last?.0, 2)
-        XCTAssertEqual(channel.answers.last?.1, .answer("done"))
+    func testForegroundRequestNeedsATapAndOneInFlight() throws {
+        try make()
+        try sink.remoteRequest(id: 1, data: "no tap", wallet: false)
+        try settle()
+        XCTAssertTrue(try delegate.requests.isEmpty)
+        XCTAssertEqual(try channel.answers.last?.1, .failure(.rateLimited))
+        try tap(1)
+        try sink.remoteRequest(id: 2, data: "tapped", wallet: false)
+        try sink.remoteRequest(id: 3, data: "second", wallet: false)
+        try settle()
+        XCTAssertEqual(try delegate.requests.map { $0.0.data }, ["tapped"])
+        XCTAssertEqual(try channel.answers.last?.0, 3)
+        try delegate.requests[0].1(.success(WidgetRequestAnswer(result: "done")))
+        try settle()
+        XCTAssertEqual(try channel.answers.last?.0, 2)
+        XCTAssertEqual(try channel.answers.last?.1, .answer("done"))
     }
 
-    func testBackgroundRequestsNeedTheFlagAndAreRateLimited() {
-        make(context: WidgetContext(canQuery: true, backgroundQuery: true))
-        sink.remoteRequest(id: 1, data: "a", wallet: false)
-        settle()
-        XCTAssertEqual(delegate.requests.count, 1)
-        delegate.requests[0].1(.success(WidgetRequestAnswer()))
-        settle()
-        sink.remoteRequest(id: 2, data: "b", wallet: false)
-        settle()
-        XCTAssertEqual(delegate.requests.count, 1)
-        XCTAssertEqual(channel.answers.last?.1, .failure(.rateLimited))
-        engine.setVisible(false)
-        engine.setVisible(true)
-        settle()
-        sink.remoteRequest(id: 3, data: "c", wallet: false)
-        settle()
-        XCTAssertEqual(delegate.requests.count, 2)
-        engine.setVisible(false)
-        settle()
-        delegate.requests[1].1(.failure(.timeout))
-        sink.remoteRequest(id: 4, data: "hidden", wallet: false)
-        settle()
-        XCTAssertEqual(delegate.requests.count, 2)
+    func testBackgroundRequestsNeedTheFlagAndAreRateLimited() throws {
+        try make(context: WidgetContext(canQuery: true, backgroundQuery: true))
+        try sink.remoteRequest(id: 1, data: "a", wallet: false)
+        try settle()
+        XCTAssertEqual(try delegate.requests.count, 1)
+        try delegate.requests[0].1(.success(WidgetRequestAnswer()))
+        try settle()
+        try sink.remoteRequest(id: 2, data: "b", wallet: false)
+        try settle()
+        XCTAssertEqual(try delegate.requests.count, 1)
+        XCTAssertEqual(try channel.answers.last?.1, .failure(.rateLimited))
+        try engine.setVisible(false)
+        try engine.setVisible(true)
+        try settle()
+        try sink.remoteRequest(id: 3, data: "c", wallet: false)
+        try settle()
+        XCTAssertEqual(try delegate.requests.count, 2)
+        try engine.setVisible(false)
+        try settle()
+        try delegate.requests[1].1(.failure(.timeout))
+        try sink.remoteRequest(id: 4, data: "hidden", wallet: false)
+        try settle()
+        XCTAssertEqual(try delegate.requests.count, 2)
     }
 
-    func testWalletRequestAndFollowUpUseHostPermissionAndGrant() {
-        make(context: WidgetContext(canQuery: true, backgroundQuery: true, wallet: true))
+    func testWalletRequestAndFollowUpUseHostPermissionAndGrant() throws {
+        try make(context: WidgetContext(canQuery: true, backgroundQuery: true, wallet: true))
         let call = WalletCall.signData(SignDataPayload(type: .text, text: "Sign me"), data: "data")
         let payload = SandboxRemoteCoding.encode(wallet: call)
-        sink.remoteRequest(id: 1, data: "wallet", wallet: true)
-        sink.remoteWallet(id: 2, payload: payload)
-        settle()
-        XCTAssertTrue(delegate.requests.isEmpty)
-        XCTAssertTrue(delegate.walletCalls.isEmpty)
-        XCTAssertEqual(channel.answers.map { $0.1 }, [.failure(.notAllowed), .failure(.notAllowed)])
+        try sink.remoteRequest(id: 1, data: "wallet", wallet: true)
+        try sink.remoteWallet(id: 2, payload: payload)
+        try settle()
+        XCTAssertTrue(try delegate.requests.isEmpty)
+        XCTAssertTrue(try delegate.walletCalls.isEmpty)
+        XCTAssertEqual(try channel.answers.map { $0.1 }, [.failure(.notAllowed), .failure(.notAllowed)])
 
-        tap(1)
-        sink.remoteRequest(id: 3, data: "wallet", wallet: true)
-        settle()
-        XCTAssertEqual(delegate.requests.first?.0, WidgetRequest(data: "wallet", wallet: true))
-        delegate.requests.first?.1(.success(WidgetRequestAnswer(result: "grant")))
-        settle()
+        try tap(1)
+        try sink.remoteRequest(id: 3, data: "wallet", wallet: true)
+        try settle()
+        XCTAssertEqual(try delegate.requests.first?.0, WidgetRequest(data: "wallet", wallet: true))
+        try delegate.requests.first?.1(.success(WidgetRequestAnswer(result: "grant")))
+        try settle()
 
-        sink.remoteWallet(id: 4, payload: Data("[1,\"signData\",{},\"data\"]".utf8))
-        sink.remoteWallet(id: 5, payload: payload)
-        settle()
-        XCTAssertEqual(delegate.walletCalls.first?.0, call)
-        delegate.walletCalls.first?.1(.failure(.rejected))
-        settle()
-        XCTAssertEqual(channel.answers.last?.1, .failure(.rejected))
+        try sink.remoteWallet(id: 4, payload: Data("[1,\"signData\",{},\"data\"]".utf8))
+        try sink.remoteWallet(id: 5, payload: payload)
+        try settle()
+        XCTAssertEqual(try delegate.walletCalls.first?.0, call)
+        try delegate.walletCalls.first?.1(.failure(.rejected))
+        try settle()
+        XCTAssertEqual(try channel.answers.last?.1, .failure(.rejected))
 
-        sink.remoteWallet(id: 6, payload: payload)
-        settle()
-        XCTAssertEqual(delegate.walletCalls.count, 1)
-        XCTAssertEqual(channel.answers.last?.1, .failure(.notAllowed))
+        try sink.remoteWallet(id: 6, payload: payload)
+        try settle()
+        XCTAssertEqual(try delegate.walletCalls.count, 1)
+        XCTAssertEqual(try channel.answers.last?.1, .failure(.notAllowed))
     }
 
-    func testPreviewTakesNoActionsOrStorage() {
-        make(context: WidgetContext(canQuery: true, preview: true))
-        tap(1)
-        sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
-        sink.remoteStorage("{\"local\":{\"a\":\"b\"}}")
-        sink.remoteWatchesPublicData(true)
-        sink.remoteRequest(id: 1, data: "x", wallet: false)
-        sink.remoteResizeAnchor("bottom")
-        settle()
-        XCTAssertTrue(delegate.actions.isEmpty)
-        XCTAssertTrue(delegate.commits.isEmpty)
-        XCTAssertTrue(delegate.watches.isEmpty)
-        XCTAssertTrue(delegate.requests.isEmpty)
-        XCTAssertEqual(delegate.anchors, [.bottom])
+    func testPreviewTakesNoActionsOrStorage() throws {
+        try make(context: WidgetContext(canQuery: true, preview: true))
+        try tap(1)
+        try sink.remoteBridge(method: "openLink", argsJson: "[\"https://example.com/\"]")
+        try sink.remoteStorage("{\"local\":{\"a\":\"b\"}}")
+        try sink.remoteWatchesPublicData(true)
+        try sink.remoteRequest(id: 1, data: "x", wallet: false)
+        try sink.remoteResizeAnchor("bottom")
+        try settle()
+        XCTAssertTrue(try delegate.actions.isEmpty)
+        XCTAssertTrue(try delegate.commits.isEmpty)
+        XCTAssertTrue(try delegate.watches.isEmpty)
+        XCTAssertTrue(try delegate.requests.isEmpty)
+        XCTAssertEqual(try delegate.anchors, [.bottom])
     }
 
-    func testStorageIsCheckedAgain() {
-        make()
-        sink.remoteStorage("{\"local\":{\"a\":\"b\"}}")
-        sink.remoteStorage("{\"local\":{\"a\":\"" + String(repeating: "x", count: 10_000) + "\"}}")
-        sink.remoteStorage("[1,2]")
-        settle()
-        XCTAssertEqual(delegate.commits, [SdkPolicy.StorageCommit(local: ["a": "b"], session: nil)])
-        XCTAssertEqual(delegate.diags.filter { $0 == "storage-rejected" }.count, 2)
+    func testStorageIsCheckedAgain() throws {
+        try make()
+        try sink.remoteStorage("{\"local\":{\"a\":\"b\"}}")
+        try sink.remoteStorage("{\"local\":{\"a\":\"" + String(repeating: "x", count: 10_000) + "\"}}")
+        try sink.remoteStorage("[1,2]")
+        try settle()
+        XCTAssertEqual(try delegate.commits, [SdkPolicy.StorageCommit(local: ["a": "b"], session: nil)])
+        XCTAssertEqual(try delegate.diags.filter { $0 == "storage-rejected" }.count, 2)
     }
 
-    func testHapticsPassTheHostGate() {
-        make()
-        for _ in 0 ..< 40 { sink.remoteBridge(method: "haptic", argsJson: "[\"selection\"]") }
-        settle()
-        XCTAssertLessThan(delegate.actions.count, 40)
-        XCTAssertGreaterThan(delegate.actions.count, 0)
+    func testHapticsPassTheHostGate() throws {
+        try make()
+        for _ in 0 ..< 40 { try sink.remoteBridge(method: "haptic", argsJson: "[\"selection\"]") }
+        try settle()
+        XCTAssertLessThan(try delegate.actions.count, 40)
+        XCTAssertGreaterThan(try delegate.actions.count, 0)
     }
 
-    func testOrderIsKeptAcrossQueriesAndTextIsBounded() {
-        make()
-        sink.remoteOps("[]", canvas: [:])
-        let answer = sink.remoteQuery("{\"q\":\"rect\"}")
-        sink.remoteLog(level: "weird", text: String(repeating: "y", count: 100_000))
-        sink.remoteRequestsFrame()
-        settle()
+    func testOrderIsKeptAcrossQueriesAndTextIsBounded() throws {
+        try make()
+        try sink.remoteOps("[]", canvas: [:])
+        let answer = try sink.remoteQuery("{\"q\":\"rect\"}")
+        try sink.remoteLog(level: "weird", text: String(repeating: "y", count: 100_000))
+        try sink.remoteRequestsFrame()
+        try settle()
         XCTAssertEqual(answer.json, "{}")
-        XCTAssertEqual(delegate.order, ["ops", "query", "log:log:\(SandboxEngine.remoteTextLimit)", "frame"])
+        XCTAssertEqual(try delegate.order, ["ops", "query", "log:log:\(SandboxEngine.remoteTextLimit)", "frame"])
     }
 
-    func testHiddenWidgetGetsNoFrameRequests() {
-        make()
-        engine.setVisible(false)
-        sink.remoteRequestsFrame()
-        settle()
-        XCTAssertFalse(delegate.order.contains("frame"))
+    func testHiddenWidgetGetsNoFrameRequests() throws {
+        try make()
+        try engine.setVisible(false)
+        try sink.remoteRequestsFrame()
+        try settle()
+        XCTAssertFalse(try delegate.order.contains("frame"))
     }
 
-    func testDisconnectKillsOnceAndSilencesTheRest() {
-        make()
-        sink.remoteDisconnected()
-        sink.remoteDied("again")
-        sink.remoteOps("[]", canvas: [:])
-        tap(1)
-        sink.remoteCopyText("x")
-        settle()
-        XCTAssertEqual(delegate.died, ["the widget engine process ended"])
-        XCTAssertTrue(delegate.order.isEmpty)
-        XCTAssertTrue(delegate.copies.isEmpty)
-        XCTAssertTrue(channel.closed)
+    func testDisconnectKillsOnceAndSilencesTheRest() throws {
+        try make()
+        try sink.remoteDisconnected()
+        try sink.remoteDied("again")
+        try sink.remoteOps("[]", canvas: [:])
+        try tap(1)
+        try sink.remoteCopyText("x")
+        try settle()
+        XCTAssertEqual(try delegate.died, ["the widget engine process ended"])
+        XCTAssertTrue(try delegate.order.isEmpty)
+        XCTAssertTrue(try delegate.copies.isEmpty)
+        XCTAssertTrue(try channel.closed)
     }
 
-    func testADeathBeforeTheDelegateReachesItLater() {
-        channel = Channel()
-        engine = SandboxEngine(remote: channel, features: [])
-        channel.sink!.remoteDied("refused at open")
-        settle()
-        delegate = Delegate()
-        engine.delegate = delegate
-        settle()
-        XCTAssertEqual(delegate.died, ["refused at open"])
-        XCTAssertTrue(channel.closed)
+    func testADeathBeforeTheDelegateReachesItLater() throws {
+        _channel = Channel()
+        _engine = SandboxEngine(remote: try channel, features: [])
+        try XCTUnwrap(channel.sink).remoteDied("refused at open")
+        try settle()
+        _recorder = Delegate()
+        try engine.delegate = try delegate
+        try settle()
+        XCTAssertEqual(try delegate.died, ["refused at open"])
+        XCTAssertTrue(try channel.closed)
     }
 
-    func testTerminateTellsTheEngineAndCloses() {
-        make()
-        engine.terminate()
-        settle()
-        XCTAssertEqual(delegate.died, ["terminated"])
-        XCTAssertTrue(channel.calls.contains("stop:terminated"))
-        XCTAssertTrue(channel.closed)
+    func testTerminateTellsTheEngineAndCloses() throws {
+        try make()
+        try engine.terminate()
+        try settle()
+        XCTAssertEqual(try delegate.died, ["terminated"])
+        XCTAssertTrue(try channel.calls.contains("stop:terminated"))
+        XCTAssertTrue(try channel.closed)
     }
 
     func testConfigRoundTrip() {

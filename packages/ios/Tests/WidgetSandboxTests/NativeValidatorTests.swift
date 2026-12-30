@@ -7,9 +7,9 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
         let validator: TrustedValidator
         var diags: [String] = []
 
-        init(native: Bool, policy: SandboxPolicy = .compat) {
-            validator = try! TrustedValidator(theme: "light") { _, _ in }
-            validator.onDiag = { [unowned self] k, d in self.diags.append(k + "|" + d) }
+        init(native: Bool, policy: SandboxPolicy = .compat) throws {
+            validator = try TrustedValidator(theme: "light") { _, _ in }
+            validator.onDiag = { [weak self] k, d in self?.diags.append(k + "|" + d) }
             validator.setPolicy(policy)
             if native { validator.useNativeModel(true) }
             XCTAssertEqual(validator.usesNativeModel, native)
@@ -58,7 +58,7 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
     struct Gen {
         var rng: RNG
         mutating func chance(_ n: Int) -> Bool { Int.random(in: 0..<n, using: &rng) == 0 }
-        mutating func one<T>(_ a: [T]) -> T { a.randomElement(using: &rng)! }
+        mutating func one<T>(_ a: [T]) throws -> T { try XCTUnwrap(a.randomElement(using: &rng)) }
 
         static let htmlTags = ["div", "span", "p", "a", "img", "canvas", "table", "tr", "td", "ul", "li", "b", "input", "button", "style", "title", "script", "iframe", "video", "html", "head", "body",
                                "foo", "custom-el", "x", "math", "template", "DIV", "Span", "STYLE", "Body", "meta", "noscript", "picture", "select", "option", "progress", "details", "dialog"]
@@ -83,8 +83,8 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
                             "p::after{content:\"" + String(repeating: "\u{2500}", count: 150) + "\"} q::before{content:attr(id) attr(data-q)}", "@import url(x); body{background:url(http://x)}", "x\u{0}y", String(repeating: "t", count: 300), "\u{2028}", "@media (prefers-color-scheme: dark){p{color:red}}"]
 
         mutating func id() -> Int { Int.random(in: 2...60, using: &rng) }
-        mutating func anyId() -> String {
-            if chance(6) { return one(["0", "1", "-1", "2147483647", "2147483648", "2.5", "\"5\"", "null", "true", "1e3", "-0", "3.0", "[]", "{}"]) }
+        mutating func anyId() throws -> String {
+            if chance(6) { return try one(["0", "1", "-1", "2147483647", "2147483648", "2.5", "\"5\"", "null", "true", "1e3", "-0", "3.0", "[]", "{}"]) }
             return String(id())
         }
         mutating func str(_ s: String) -> String {
@@ -94,71 +94,71 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
         }
         mutating func bs(_ s: String) -> BinaryString { BinaryString(s: s, units: s.utf16.count) }
 
-        mutating func tag(svg: Bool) -> String {
-            if chance(10) { return one(Self.badTags) }
-            return svg ? one(Self.svgTags) : one(Self.htmlTags)
+        mutating func tag(svg: Bool) throws -> String {
+            if chance(10) { return try one(Self.badTags) }
+            return svg ? try one(Self.svgTags) : try one(Self.htmlTags)
         }
 
-        mutating func attributes() -> [(String, String)] {
-            (0..<Int.random(in: 0...4, using: &rng)).map { _ in (one(Self.attrNames), one(Self.attrValues)) }
+        mutating func attributes() throws -> [(String, String)] {
+            try (0..<Int.random(in: 0...4, using: &rng)).map { _ in (try one(Self.attrNames), try one(Self.attrValues)) }
         }
 
-        mutating func op() -> Op {
+        mutating func op() throws -> Op {
             switch Int.random(in: 0..<100, using: &rng) {
             case 0..<20:
                 let svg = chance(3)
-                let t = tag(svg: svg)
-                var attrs = attributes()
+                let t = try tag(svg: svg)
+                var attrs = try attributes()
                 if chance(12), let first = attrs.first { attrs.append((first.0, "dup")) }
                 if chance(8) {
-                    let a = attrs.map { "\(str($0.0)):\(chance(6) ? one(["5", "null", "true", "[]"]) : str($0.1))" }.joined(separator: ",")
-                    let ns = svg ? ",\"ns\":\"svg\"" : (chance(5) ? ",\"ns\":" + one(["\"html\"", "5", "null"]) : "")
-                    let attrsPart = chance(5) ? ",\"attrs\":" + one(["null", "[]", "\"x\"", "{}"]) : ",\"attrs\":{\(a)}"
-                    return .raw("{\"op\":\"el\",\"id\":\(anyId()),\"tag\":\(chance(10) ? "5" : str(t))\(ns)\(attrsPart)}")
+                    let a = try attrs.map { "\(str($0.0)):\(chance(6) ? try one(["5", "null", "true", "[]"]) : str($0.1))" }.joined(separator: ",")
+                    let ns = try svg ? ",\"ns\":\"svg\"" : (chance(5) ? ",\"ns\":" + one(["\"html\"", "5", "null"]) : "")
+                    let attrsPart = try chance(5) ? ",\"attrs\":" + one(["null", "[]", "\"x\"", "{}"]) : ",\"attrs\":{\(a)}"
+                    return .raw("{\"op\":\"el\",\"id\":\(try anyId()),\"tag\":\(chance(10) ? "5" : str(t))\(ns)\(attrsPart)}")
                 }
                 var seen = Set<String>()
                 attrs = attrs.filter { seen.insert($0.0).inserted }
                 return .shim(.element(id: id(), tag: bs(t), svg: svg, attributes: attrs.map { (bs($0.0), bs($0.1)) }))
             case 20..<28:
-                if chance(8) { return .raw("{\"op\":\"text\",\"id\":\(anyId()),\"data\":\(one(["5", "null", str("x")]))}") }
-                return .shim(.text(id: id(), data: bs(one(Self.texts))))
+                if chance(8) { return .raw("{\"op\":\"text\",\"id\":\(try anyId()),\"data\":\(try one(["5", "null", str("x")]))}") }
+                return .shim(.text(id: id(), data: bs(try one(Self.texts))))
             case 28..<31:
-                return .shim(.comment(id: id(), data: bs(one(Self.texts))))
+                return .shim(.comment(id: id(), data: bs(try one(Self.texts))))
             case 31..<46:
-                if chance(8) { return .raw("{\"op\":\"attr\",\"id\":\(anyId()),\"name\":\(chance(3) ? "5" : str(one(Self.attrNames))),\"value\":\(chance(3) ? "null" : str(one(Self.attrValues)))}") }
-                return .shim(.attribute(id: id(), name: bs(one(Self.attrNames)), value: bs(one(Self.attrValues))))
+                if chance(8) { return .raw("{\"op\":\"attr\",\"id\":\(try anyId()),\"name\":\(chance(3) ? "5" : str(try one(Self.attrNames))),\"value\":\(chance(3) ? "null" : str(try one(Self.attrValues)))}") }
+                return .shim(.attribute(id: id(), name: bs(try one(Self.attrNames)), value: bs(try one(Self.attrValues))))
             case 46..<51:
-                return .shim(.removeAttribute(id: id(), name: bs(one(Self.attrNames))))
+                return .shim(.removeAttribute(id: id(), name: bs(try one(Self.attrNames))))
             case 51..<59:
-                if chance(8) { return .raw("{\"op\":\"data\",\"id\":\(anyId()),\"data\":\(one(["5", str("y")]))}") }
-                return .shim(.data(id: id(), data: bs(one(Self.texts))))
+                if chance(8) { return .raw("{\"op\":\"data\",\"id\":\(try anyId()),\"data\":\(try one(["5", str("y")]))}") }
+                return .shim(.data(id: id(), data: bs(try one(Self.texts))))
             case 59..<77:
                 if chance(8) {
-                    let before = one(["null", "0", "\"x\"", String(id()), "1"])
-                    return .raw(chance(4) ? "{\"op\":\"ins\",\"parent\":\(anyId()),\"id\":\(anyId())}" : "{\"op\":\"ins\",\"parent\":\(anyId()),\"id\":\(anyId()),\"before\":\(before)}")
+                    let before = try one(["null", "0", "\"x\"", String(id()), "1"])
+                    return .raw(chance(4) ? "{\"op\":\"ins\",\"parent\":\(try anyId()),\"id\":\(try anyId())}" : "{\"op\":\"ins\",\"parent\":\(try anyId()),\"id\":\(try anyId()),\"before\":\(before)}")
                 }
-                let parent = chance(6) ? one([1, 0, -3]) : id()
+                let parent = chance(6) ? try one([1, 0, -3]) : id()
                 return .shim(.insert(parent: parent, id: id(), before: chance(2) ? 0 : id()))
             case 77..<83:
-                if chance(8) { return .raw("{\"op\":\"rm\",\"id\":\(anyId())}") }
+                if chance(8) { return .raw("{\"op\":\"rm\",\"id\":\(try anyId())}") }
                 return .shim(.remove(id: id()))
             case 83..<93:
-                if chance(8) { return .raw("{\"op\":\"style\",\"id\":\(anyId()),\"name\":\(str(one(Self.styleNames))),\"value\":\(str(one(Self.styleValues))),\"important\":\(one(["false", "\"true\"", "1", "true"]))}") }
-                return .shim(.style(id: id(), name: bs(one(Self.styleNames)), value: bs(one(Self.styleValues)), important: chance(4)))
+                if chance(8) { return .raw("{\"op\":\"style\",\"id\":\(try anyId()),\"name\":\(str(try one(Self.styleNames))),\"value\":\(str(try one(Self.styleValues))),\"important\":\(try one(["false", "\"true\"", "1", "true"]))}") }
+                return .shim(.style(id: id(), name: bs(try one(Self.styleNames)), value: bs(try one(Self.styleValues)), important: chance(4)))
             case 93..<95:
-                let name = one(["value", "checked", "scrollTop", "selectedIndex", "selected", "indeterminate", "foo", "__proto__", "hasOwnProperty", "toString"])
-                let value = one(["\"v\"", "true", "false", "5", "1.5", "null", "[]", "{}", "\"\"", "1e999", "-1e999"])
-                return .raw(chance(5) ? "{\"op\":\"prop\",\"id\":\(anyId()),\"name\":\(str(name))}" : "{\"op\":\"prop\",\"id\":\(anyId()),\"name\":\(str(name)),\"value\":\(value)}")
+                let name = try one(["value", "checked", "scrollTop", "selectedIndex", "selected", "indeterminate", "foo", "__proto__", "hasOwnProperty", "toString"])
+                let value = try one(["\"v\"", "true", "false", "5", "1.5", "null", "[]", "{}", "\"\"", "1e999", "-1e999"])
+                return .raw(chance(5) ? "{\"op\":\"prop\",\"id\":\(try anyId()),\"name\":\(str(name))}" : "{\"op\":\"prop\",\"id\":\(try anyId()),\"name\":\(str(name)),\"value\":\(value)}")
             case 95..<97:
-                let method = one(["focus", "scrollTo", "setPointerCapture", "blur", "foo", "__proto__", "toString", "observeResize", "scrollBy"])
-                let args = one(["[]", "[1,2]", "[1]", "[\"a\",1]", "null", "[1,2,3]", "[1e300,-0]"])
-                return .raw(chance(4) ? "{\"op\":\"call\",\"id\":\(anyId()),\"method\":\(str(method))}" : "{\"op\":\"call\",\"id\":\(anyId()),\"method\":\(str(method)),\"args\":\(args)}")
+                let method = try one(["focus", "scrollTo", "setPointerCapture", "blur", "foo", "__proto__", "toString", "observeResize", "scrollBy"])
+                let args = try one(["[]", "[1,2]", "[1]", "[\"a\",1]", "null", "[1,2,3]", "[1e300,-0]"])
+                return .raw(chance(4) ? "{\"op\":\"call\",\"id\":\(try anyId()),\"method\":\(str(method))}" : "{\"op\":\"call\",\"id\":\(try anyId()),\"method\":\(str(method)),\"args\":\(args)}")
             case 97..<99:
-                let cmds = one(["[[\"c\",\"fillRect\",0,0,10,10]]", "[[\"s\",\"filter\",\"blur(2px)\"]]", "[[\"s\",\"filter\",\"url(#x)\"]]", "[[\"s\",\"fillStyle\",\"url(x)\"]]",
+                let cmds = try one(["[[\"c\",\"fillRect\",0,0,10,10]]", "[[\"s\",\"filter\",\"blur(2px)\"]]", "[[\"s\",\"filter\",\"url(#x)\"]]", "[[\"s\",\"fillStyle\",\"url(x)\"]]",
                                 "[[\"c\",\"drawImage\",{\"n\":\(id())},0,0]]", "null", "[]", "[[\"x\"],[\"c\",\"save\"]]", "[[\"r\",10,20]]"])
-                return .raw("{\"op\":\"canvas\",\"id\":\(anyId()),\"cmds\":\(cmds)}")
+                return .raw("{\"op\":\"canvas\",\"id\":\(try anyId()),\"cmds\":\(cmds)}")
             default:
-                return .raw(one(["5", "\"x\"", "[]", "null", "{\"op\":\"zzz\",\"id\":3}", "{\"op\":5}", "{}", "{\"id\":3}", "{\"op\":\"el\",\"op\":\"rm\",\"id\":4}", "{\"0\":1,\"op\":\"x\",\"b\":2}"]))
+                return .raw(try one(["5", "\"x\"", "[]", "null", "{\"op\":\"zzz\",\"id\":3}", "{\"op\":5}", "{}", "{\"id\":3}", "{\"op\":\"el\",\"op\":\"rm\",\"id\":4}", "{\"0\":1,\"op\":\"x\",\"b\":2}"]))
             }
         }
     }
@@ -172,16 +172,16 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
             case .shim(let b):
                 switch b {
                 case .element(let id, let tag, let svg, let attributes):
-                    encoder.element(Int32(id), tag: tag.s, svg: svg, attributes: attributes.map { ($0.name.s, $0.value.s) })
-                case .text(let id, let data): encoder.text(Int32(id), data.s, code: .text)
-                case .comment(let id, let data): encoder.text(Int32(id), data.s, code: .comment)
-                case .data(let id, let data): encoder.text(Int32(id), data.s, code: .data)
-                case .attribute(let id, let name, let value): encoder.attribute(Int32(id), name.s, value.s, internValue: name.s == "class")
-                case .removeAttribute(let id, let name): encoder.removeAttribute(Int32(id), name.s)
-                case .insert(let parent, let id, let before): encoder.insert(parent: Int32(parent), Int32(id), before: Int32(before))
-                case .remove(let id): encoder.remove(Int32(id))
-                case .style(let id, let name, let value, let important): encoder.style(Int32(id), name.s, value.s, important: important)
-                case .canvas(let id, let key): encoder.canvas(Int32(id), key: Int32(key))
+                    encoder.element(Int32(clamping: id), tag: tag.s, svg: svg, attributes: attributes.map { ($0.name.s, $0.value.s) })
+                case .text(let id, let data): encoder.text(Int32(clamping: id), data.s, code: .text)
+                case .comment(let id, let data): encoder.text(Int32(clamping: id), data.s, code: .comment)
+                case .data(let id, let data): encoder.text(Int32(clamping: id), data.s, code: .data)
+                case .attribute(let id, let name, let value): encoder.attribute(Int32(clamping: id), name.s, value.s, internValue: name.s == "class")
+                case .removeAttribute(let id, let name): encoder.removeAttribute(Int32(clamping: id), name.s)
+                case .insert(let parent, let id, let before): encoder.insert(parent: Int32(clamping: parent), Int32(clamping: id), before: Int32(clamping: before))
+                case .remove(let id): encoder.remove(Int32(clamping: id))
+                case .style(let id, let name, let value, let important): encoder.style(Int32(clamping: id), name.s, value.s, important: important)
+                case .canvas(let id, let key): encoder.canvas(Int32(clamping: id), key: Int32(clamping: key))
                 case .json(let value): encoder.json(value.json)
                 }
             }
@@ -198,18 +198,18 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
         }.joined(separator: ",") + "]"
     }
 
-    func testDifferentialFuzz() {
-        differential(policy: .compat, seeds: 1...60)
+    func testDifferentialFuzz() throws {
+        try differential(policy: .compat, seeds: 1...60)
     }
 
     /// The same fuzz under the default policy: text budgets over attributes and CSS strings, `attr()` limits.
-    func testDifferentialFuzzUnderStrict() {
-        differential(policy: .strict, seeds: 101...160)
+    func testDifferentialFuzzUnderStrict() throws {
+        try differential(policy: .strict, seeds: 101...160)
     }
 
     /// The 1024 nesting-depth cap (v0.6.5) in both the JS bundle and the native model: a linear chain of n divs under
     /// `<body>` (depth 2) is n + 2 deep, so 1022 → 1024 (passes) and 1023 → 1025 (stops with the `limit` diagnostic).
-    func testNestingDepthCapMatchesTheScriptValidator() {
+    func testNestingDepthCapMatchesTheScriptValidator() throws {
         func chain(_ n: Int) -> String {
             var ops = "[{\"op\":\"el\",\"id\":2,\"tag\":\"html\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},"
                     + "{\"op\":\"el\",\"id\":3,\"tag\":\"body\"},{\"op\":\"ins\",\"parent\":2,\"id\":3,\"before\":null}"
@@ -220,25 +220,25 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
             return ops + "]"
         }
         for native in [false, true] {
-            let ok = Rig(native: native, policy: .strict)
+            let ok = try Rig(native: native, policy: .strict)
             let passed = ok.json(chain(1022))
             XCTAssertFalse(passed.2.contains { $0.hasPrefix("limit|") }, "1024 deep should pass (native=\(native)): \(passed.2)")
-            let over = Rig(native: native, policy: .strict)
+            let over = try Rig(native: native, policy: .strict)
             let stopped = over.json(chain(1023))
             XCTAssertTrue(stopped.2.contains("limit|Nesting depth limit exceeded: 1025 levels (max 1024)"), "native=\(native): \(stopped.2)")
         }
     }
 
-    private func differential(policy: SandboxPolicy, seeds: ClosedRange<Int>) {
+    private func differential(policy: SandboxPolicy, seeds: ClosedRange<Int>) throws {
         var batches = 0, outputs = 0, diags = 0
         for seed in seeds {
-            let js = Rig(native: false, policy: policy), viaJSON = Rig(native: true, policy: policy), viaBinary = Rig(native: true, policy: policy)
-            var gen = Gen(rng: RNG(state: UInt64(seed) &* 0x9E37_79B9_7F4A_7C15 | 1))
+            let js = try Rig(native: false, policy: policy), viaJSON = try Rig(native: true, policy: policy), viaBinary = try Rig(native: true, policy: policy)
+            var gen = Gen(rng: RNG(state: UInt64(clamping: seed) &* 0x9E37_79B9_7F4A_7C15 | 1))
             var encoder = BinaryOpsEncoder()
             let setup = "[{\"op\":\"el\",\"id\":2,\"tag\":\"html\",\"attrs\":{}},{\"op\":\"el\",\"id\":3,\"tag\":\"body\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},{\"op\":\"ins\",\"parent\":2,\"id\":3,\"before\":null}]"
             for rig in [js, viaJSON, viaBinary] { _ = rig.json(setup) }
             for round in 0..<70 {
-                let ops = (0..<Int.random(in: 1...14, using: &gen.rng)).map { _ in gen.op() }
+                let ops = try (0..<Int.random(in: 1...14, using: &gen.rng)).map { _ in try gen.op() }
                 let text = Self.json(ops)
                 let expected = js.json(text)
                 let a = viaJSON.json(text)
@@ -260,7 +260,7 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
                 }
                 if round % 5 == 4 {
                     for _ in 0..<6 {
-                        let q = gen.one(["{\"q\":\"rect\",\"id\":\(gen.anyId())}", "{\"q\":\"cs\",\"id\":\(gen.id()),\"pseudo\":\"::before\"}", "{\"q\":\"imageData\",\"id\":\(gen.id()),\"x\":0,\"y\":0,\"w\":2,\"h\":2}",
+                        let q = try gen.one(["{\"q\":\"rect\",\"id\":\(gen.anyId())}", "{\"q\":\"cs\",\"id\":\(gen.id()),\"pseudo\":\"::before\"}", "{\"q\":\"imageData\",\"id\":\(gen.id()),\"x\":0,\"y\":0,\"w\":2,\"h\":2}",
                                          "{\"q\":\"canvasCall\",\"id\":\(gen.id()),\"method\":\"isPointInPath\",\"args\":[{\"n\":\(gen.id())},1]}", "{\"q\":\"anims\",\"id\":\(gen.id())}", "{\"q\":\"svg\",\"id\":\(gen.id()),\"method\":\"getBBox\"}"])
                         let truth = js.validator.validateQuery(q)
                         XCTAssertEqual(viaJSON.validator.validateQuery(q), truth, q)
@@ -308,7 +308,7 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
     }
 
     func testTablesComeFromTheBundle() throws {
-        let rig = Rig(native: true)
+        let rig = try Rig(native: true)
         let tables = try XCTUnwrap(NativeValidatorTables(json: rig.validator.tablesJSON()))
         XCTAssertTrue(tables.html.contains("div"))
         XCTAssertEqual(tables.svg["lineargradient"], "linearGradient")
@@ -387,7 +387,7 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
         var words: [Int32] = [m, 0]
         var text = ""
         for k in 0...BinaryInternTable.maxEntries {
-            words += [0, Int32(k), 1]
+            words += [0, Int32(clamping: k), 1]
             text += "x"
         }
         XCTAssertNil(try? decode(Self.payload(words, text)).get(), "more entries than the cap")
@@ -395,24 +395,24 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
         text = ""
         let big = String(repeating: "y", count: 256)
         for k in 0..<4100 where (k + 1) * 256 <= BinaryInternTable.maxBytes + 256 {
-            words += [0, Int32(k), 256]
+            words += [0, Int32(clamping: k), 256]
             text += big
         }
         XCTAssertNil(try? decode(Self.payload(words, text)).get(), "more bytes than the cap")
     }
 
-    func testTooManyOpsIsOneDiagnostic() {
-        let rig = Rig(native: true)
-        var words: [Int32] = [BinaryOps.magic, Int32(BinaryOps.maxOps + 1)]
+    func testTooManyOpsIsOneDiagnostic() throws {
+        let rig = try Rig(native: true)
+        var words: [Int32] = [BinaryOps.magic, Int32(clamping: BinaryOps.maxOps + 1)]
         for _ in 0...BinaryOps.maxOps { words += [8, 5] }
         let (out, _, diags) = rig.binary(Self.payload(words))
         XCTAssertEqual(out.count, 0)
         XCTAssertEqual(diags, ["protocol-violation|ops batch is not an array or too large"])
     }
 
-    func testRandomBuffersNeverCrashAndNeverPassUnchecked() {
+    func testRandomBuffersNeverCrashAndNeverPassUnchecked() throws {
         var rng = NativeValidatorDifferentialTests.RNG(state: 0xDEAD_BEEF)
-        let truth = Rig(native: false), native = Rig(native: true)
+        let truth = try Rig(native: false), native = try Rig(native: true)
         let setup = "[{\"op\":\"el\",\"id\":2,\"tag\":\"html\"},{\"op\":\"el\",\"id\":3,\"tag\":\"body\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},{\"op\":\"ins\",\"parent\":2,\"id\":3,\"before\":null},{\"op\":\"el\",\"id\":5,\"tag\":\"div\"},{\"op\":\"ins\",\"parent\":3,\"id\":5,\"before\":null}]"
         _ = truth.json(setup)
         _ = native.json(setup)
@@ -420,7 +420,7 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
         var encoder = BinaryOpsEncoder()
         var decoded = 0, rejected = 0
         for round in 0..<3000 {
-            let ops = (0..<Int.random(in: 1...6, using: &gen.rng)).map { _ in gen.op() }
+            let ops = try (0..<Int.random(in: 1...6, using: &gen.rng)).map { _ in try gen.op() }
             var p = NativeValidatorDifferentialTests.encode(ops, into: &encoder, reset: true)
             for _ in 0..<Int.random(in: 1...4, using: &rng) {
                 switch Int.random(in: 0..<6, using: &rng) {
@@ -455,12 +455,12 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
         XCTAssertGreaterThan(rejected, 300)
     }
 
-    func testScrollIntoViewArgumentsMatchTheScriptValidator() {
+    func testScrollIntoViewArgumentsMatchTheScriptValidator() throws {
         let calls = ["", ",\"args\":[]", ",\"args\":null", ",\"args\":[1,2,1,0]", ",\"args\":[3,3,2,1]", ",\"args\":[4,0,0,0]", ",\"args\":[0,0,3,0]", ",\"args\":[0,0,0,2]", ",\"args\":[-1,0,0,0]", ",\"args\":[0.5,0,0,0]", ",\"args\":[0,0,0]"]
         for call in calls {
             var results: [NSArray] = []
             for native in [false, true] {
-                let rig = Rig(native: native)
+                let rig = try Rig(native: native)
                 _ = rig.json("[{\"op\":\"el\",\"id\":2,\"tag\":\"div\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null}]")
                 results.append(rig.json("[{\"op\":\"call\",\"id\":2,\"method\":\"scrollIntoView\"\(call)}]").0)
             }
@@ -471,7 +471,7 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
     /// The client's time over the widget (docs/sdk-v1.md §2.17): the native model hands CSS with `env()` to the script
     /// validator, so a style op, a `style` attribute and a stylesheet come out rewritten to the root variables exactly as
     /// the script validator writes them; another `env()` name takes its fallback or is dropped.
-    func testEnvSafeAreaIsRewrittenAsTheScriptValidatorDoes() {
+    func testEnvSafeAreaIsRewrittenAsTheScriptValidatorDoes() throws {
         let setup = "[{\"op\":\"el\",\"id\":2,\"tag\":\"div\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},{\"op\":\"el\",\"id\":3,\"tag\":\"style\"},{\"op\":\"ins\",\"parent\":1,\"id\":3,\"before\":null}]"
         let batch = "[{\"op\":\"style\",\"id\":2,\"name\":\"padding-bottom\",\"value\":\"env(safe-area-inset-bottom, 8px)\",\"important\":false},"
             + "{\"op\":\"style\",\"id\":2,\"name\":\"margin-bottom\",\"value\":\"env(keyboard-inset-height)\",\"important\":false},"
@@ -479,7 +479,7 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
             + "{\"op\":\"text\",\"id\":4,\"data\":\"a{width:env(keyboard-inset-width,13px)}b{bottom:env(safe-area-inset-bottom)}\"},{\"op\":\"ins\",\"parent\":3,\"id\":4,\"before\":null}]"
         var results: [NSArray] = []
         for native in [false, true] {
-            let rig = Rig(native: native)
+            let rig = try Rig(native: native)
             _ = rig.json(setup)
             results.append(rig.json(batch).0)
         }
@@ -492,8 +492,8 @@ final class BinaryOpsHostileTests: QuickJSTestCase {
         XCTAssertTrue(text.contains("{\"op\":\"css\",\"id\":3,\"text\":\"a{width:13px}b{bottom:calc(var(--tg-safe-area-inset-bottom,0px) + var(--tg-content-safe-area-inset-bottom))}\"}"), text)
     }
 
-    func testJSONOpsStillGoThroughTheNativeModel() {
-        let rig = Rig(native: true)
+    func testJSONOpsStillGoThroughTheNativeModel() throws {
+        let rig = try Rig(native: true)
         _ = rig.json("[{\"op\":\"el\",\"id\":2,\"tag\":\"div\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null}]")
         let (out, nodes, diags) = rig.json("[{\"op\":\"attr\",\"id\":2,\"name\":\"onclick\",\"value\":\"x\"},{\"op\":\"attr\",\"id\":2,\"name\":\"href\",\"value\":\"javascript:x\"},{\"op\":\"el\",\"id\":3,\"tag\":\"script\"}]")
         XCTAssertEqual(nodes, 3)

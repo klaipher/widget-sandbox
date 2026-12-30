@@ -41,7 +41,7 @@ final class TaskRendererHostTests: QuickJSTestCase {
                     if holdsQueries { heldQuery = id; return }
                 }
                 let result: [String: Any] = ["type": "result", "qid": id, "result": ["x": 0, "y": 0, "width": 100, "height": 20, "offsetHeight": 20]]
-                onMessage?(String(decoding: try! JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+                onMessage?(String(decoding: (try? JSONSerialization.data(withJSONObject: result)) ?? Data(), as: UTF8.self))
             }
         }
         func setTheme(_ theme: String) {}

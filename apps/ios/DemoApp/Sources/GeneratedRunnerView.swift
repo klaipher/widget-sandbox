@@ -69,6 +69,11 @@ struct GeneratedRunnerView: View {
         .task { if autostart { await run(); DemoAutorun.finished() } }
     }
 
+    private func stop() {
+        current = nil
+        running = false
+    }
+
     private func run() async {
         running = true
         rows = []
@@ -79,9 +84,9 @@ struct GeneratedRunnerView: View {
                 current = model
                 let deadline = Date().addingTimeInterval(8)
                 while Date() < deadline, !model.diagnostics.loaded, model.diagnostics.dead == nil {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard await paused(0.1) else { return stop() }
                 }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard await paused(1) else { return stop() }
                 let d = model.diagnostics
                 rows.append(Row(
                     group: group, file: file, loaded: d.loaded, dead: d.dead,

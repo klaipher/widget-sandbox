@@ -117,15 +117,15 @@ enum BinaryOps {
                 if c < 0x80 { at += 1; left -= 1; continue }
                 let n: Int
                 var v: UInt32
-                if c >= 0xc2 && c <= 0xdf { n = 2; v = UInt32(c & 0x1f) }
-                else if c >= 0xe0 && c <= 0xef { n = 3; v = UInt32(c & 0x0f) }
-                else if c >= 0xf0 && c <= 0xf4 { n = 4; v = UInt32(c & 0x07) }
+                if c >= 0xc2 && c <= 0xdf { n = 2; v = UInt32(clamping: c & 0x1f) }
+                else if c >= 0xe0 && c <= 0xef { n = 3; v = UInt32(clamping: c & 0x0f) }
+                else if c >= 0xf0 && c <= 0xf4 { n = 4; v = UInt32(clamping: c & 0x07) }
                 else { return nil }
                 guard b.count - at >= n else { return nil }
                 for k in 1..<n {
                     let d = b[at + k]
                     guard d & 0xc0 == 0x80 else { return nil }
-                    v = v << 6 | UInt32(d & 0x3f)
+                    v = v << 6 | UInt32(clamping: d & 0x3f)
                 }
                 if n == 3 && (v < 0x800 || (v >= 0xd800 && v < 0xe000)) { return nil }
                 if n == 4 && (v < 0x10000 || v > 0x10ffff) { return nil }
@@ -345,7 +345,7 @@ enum BinaryOps {
             if values[name.s] == nil { keys.append(name.s) }
             values[name.s] = (name, value)
         }
-        return JSONText.propertyOrder(keys).map { values[keys[$0]]! }
+        return JSONText.propertyOrder(keys).compactMap { values[keys[$0]] }
     }
 }
 
@@ -369,7 +369,8 @@ struct BinaryOpsEncoder {
 
     private mutating func inline(_ s: String) -> Int32 {
         strings += Array(s.utf8)
-        return Int32(s.utf16.count)
+        // Longer than the decoder takes, so a string that does not fit refuses the batch.
+        return Int32(exactly: s.utf16.count) ?? .max
     }
 
     mutating func intern(_ s: String) -> Int32? {
@@ -398,7 +399,7 @@ struct BinaryOpsEncoder {
         record(.element)
         words.append(id)
         field(tag, t)
-        words += [svg ? 1 : 0, Int32(attributes.count)]
+        words += [svg ? 1 : 0, Int32(exactly: attributes.count) ?? .max]
         for (k, (name, value)) in attributes.enumerated() {
             field(name, names[k])
             words.append(inline(value))

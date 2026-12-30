@@ -126,7 +126,7 @@ final class IntlBridgeTests: QuickJSTestCase {
         let context = try XCTUnwrap(JSContext())
         let expected = try XCTUnwrap(context.evaluateScript(script + "out")?.toArray() as? [String])
         XCTAssertNil(context.exception)
-        let h = UserActivationTests.Harness("<script>\(script)out.forEach(function(s,i){console.log('intl'+i+'='+s);});</script>")
+        let h = try UserActivationTests.Harness("<script>\(script)out.forEach(function(s,i){console.log('intl'+i+'='+s);});</script>")
         h.pump { h.logs.contains { $0.hasPrefix("intl\(expected.count - 1)=") } }
         let got = (0..<expected.count).map { i in h.logs.first { $0.hasPrefix("intl\(i)=") }.map { String($0.dropFirst("intl\(i)=".count)) } ?? "?" }
         let narrow = { (s: String) in s.replacingOccurrences(of: "\u{202f}", with: " ") }

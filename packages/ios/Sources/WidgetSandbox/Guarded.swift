@@ -3,6 +3,7 @@
 
 import Synchronization
 
+// Sendable: `state` is read and written inside `lock` only.
 @_spi(QuickJSEngines) public final class Guarded<State>: @unchecked Sendable {
     private let lock = Mutex<Void>(())
     private var state: State
@@ -17,6 +18,7 @@ import Synchronization
 
 /// A value handed to another thread, which alone uses it from then on (a block given to a queue, a result taken out of
 /// a lock).
+// Sendable: the giver does not touch the value after it hands it on.
 struct Handoff<Value>: @unchecked Sendable {
     let value: Value
 }

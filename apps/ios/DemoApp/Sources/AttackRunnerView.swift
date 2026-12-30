@@ -38,10 +38,19 @@ struct AttackRunnerView: View {
         let results: [Row]
     }
 
+    private func stop() {
+        current = nil
+        running = false
+    }
+
     private func run() async {
         running = true
         results = []
-        _ = try? await URLSession.shared.data(from: canary.appendingPathComponent("__reset"))
+        do {
+            _ = try await URLSession.shared.data(from: canary.appendingPathComponent("__reset"))
+        } catch {
+            print("the canary was not reset: \(error)")
+        }
         for file in Corpus.files(in: "attacks") {
             status = "loading \(file)"
             guard let model = try? WidgetModel(html: Corpus.html(group: "attacks", file: file), theme: WidgetTheme(), width: 360, options: DemoAutorun.hostOptions, rendererFactory: DemoRenderer.factory) else { continue }
@@ -50,9 +59,9 @@ struct AttackRunnerView: View {
             // its scripts and timers a second to try their tricks.
             let deadline = Date().addingTimeInterval(6)
             while Date() < deadline, !model.diagnostics.loaded, model.diagnostics.dead == nil {
-                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard await paused(0.1) else { return stop() }
             }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard await paused(1) else { return stop() }
             let d = model.diagnostics
             let blocked = ["url-blocked", "network-blocked", "navigation-blocked", "tag-dropped", "script-skipped", "css-dropped"].reduce(0) { $0 + (d.diags[$1]?.count ?? 0) }
             results.append((file, blocked, d.dead))

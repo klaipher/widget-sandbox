@@ -62,13 +62,13 @@ final class WidgetFeedTests: QuickJSTestCase {
         }
     }
 
-    func testHysteresisDoesNotThrashAtTheBoundary() {
+    func testHysteresisDoesNotThrashAtTheBoundary() throws {
         var policy = WidgetFeedPolicy()
         policy.keepScreens = 2
         policy.dropHysteresis = 1
         policy.prefetchScreens = 1.5
         let rects = rows(60)
-        let boundary = rects.firstIndex { WidgetFeedPlanner.distance($0, viewport) > 2.5 }!
+        let boundary = try XCTUnwrap(rects.firstIndex { WidgetFeedPlanner.distance($0, viewport) > 2.5 })
         let kept = WidgetFeedPlanner.plan(entries: entries(rects, live: [boundary]), viewport: viewport, velocity: 0, onScreen: true, policy: policy)
         XCTAssertFalse(kept.drop.contains(boundary))
         let notCreated = WidgetFeedPlanner.plan(entries: entries(rects), viewport: viewport, velocity: 0, onScreen: true, policy: policy)
@@ -108,8 +108,7 @@ final class WidgetFeedTests: QuickJSTestCase {
         var height: CGFloat = 500
         var queried = 0
         lazy var slots: [WidgetFeedSlot?] = Array(repeating: nil, count: rects.count)
-        var make: ((Int) -> WidgetFeedSlot)!
-
+        var make: ((Int) -> WidgetFeedSlot)?
         init(_ rects: [CGRect]) { self.rects = rects }
 
         var feedViewport: CGRect { CGRect(x: 0, y: origin, width: 400, height: height) }
@@ -124,8 +123,9 @@ final class WidgetFeedTests: QuickJSTestCase {
             var result: [WidgetFeedSlot] = []
             var i = lo
             while i < rects.count && rects[i].minY < rect.maxY {
-                if slots[i] == nil { slots[i] = make(i) }
-                result.append(slots[i]!)
+                if slots[i] == nil { slots[i] = make?(i) }
+                guard let slot = slots[i] else { XCTFail("no slot maker"); break }
+                result.append(slot)
                 queried += 1
                 i += 1
             }

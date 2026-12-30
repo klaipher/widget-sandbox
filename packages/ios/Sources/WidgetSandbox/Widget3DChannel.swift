@@ -42,7 +42,7 @@ public enum Widget3DArgument {
         guard let value = number else {
             return 0
         }
-        return Int(max(-1e9, min(1e9, value)))
+        return Int(saturating: max(-1e9, min(1e9, value)))
     }
 
     public var bytes: Widget3DBytes? {

@@ -262,6 +262,7 @@ final class WidgetBubbleTests: QuickJSTestCase {
     }
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class FrameRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 40)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
@@ -318,6 +319,7 @@ private final class OneSlotSpace: WidgetFeedSpace {
     func feedSlots(in rect: CGRect) -> [WidgetFeedSlot] { rect.intersects(self.rect) ? [slot] : [] }
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class ScriptedSizeRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?

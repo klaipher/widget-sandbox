@@ -25,7 +25,7 @@ final class ShimFastPathDifferentialTests: QuickJSTestCase {
         var state = seed
         return { n in
             state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(n))
+            return Int(clamping: (state >> 33) % UInt64(clamping: n))
         }
     }
 

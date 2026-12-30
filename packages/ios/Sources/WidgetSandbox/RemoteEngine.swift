@@ -455,8 +455,8 @@ public enum SandboxRemoteCoding {
         guard values.count == 10 else { return nil }
         let v = values.map { $0.isFinite ? min(max($0, 0), 1e15) : 0 }
         var s = SandboxStats()
-        s.jsMs = v[0]; s.tasks = Int(v[1]); s.memoryBytes = Int(v[2]); s.ops = Int(v[3]); s.queries = Int(v[4])
-        s.queryMs = v[5]; s.queryCacheHits = Int(v[6]); s.missedMutations = Int(v[7]); s.throttledTasks = Int(v[8]); s.cpuWindowMs = v[9]
+        s.jsMs = v[0]; s.tasks = Int(saturating: v[1]); s.memoryBytes = Int(saturating: v[2]); s.ops = Int(saturating: v[3]); s.queries = Int(saturating: v[4])
+        s.queryMs = v[5]; s.queryCacheHits = Int(saturating: v[6]); s.missedMutations = Int(saturating: v[7]); s.throttledTasks = Int(saturating: v[8]); s.cpuWindowMs = v[9]
         return s
     }
 
@@ -502,14 +502,14 @@ public enum SandboxRemoteCoding {
         func u32() -> Int? {
             guard bytes.count - i >= 4 else { return nil }
             var v: UInt32 = 0
-            for k in 0 ..< 4 { v |= UInt32(bytes[i + k]) << (8 * UInt32(k)) }
+            for k in 0 ..< 4 { v |= UInt32(clamping: bytes[i + k]) << (8 * UInt32(clamping: k)) }
             i += 4
             return Int(v)
         }
         func u64() -> UInt64? {
             guard bytes.count - i >= 8 else { return nil }
             var v: UInt64 = 0
-            for k in 0 ..< 8 { v |= UInt64(bytes[i + k]) << (8 * UInt64(k)) }
+            for k in 0 ..< 8 { v |= UInt64(clamping: bytes[i + k]) << (8 * UInt64(clamping: k)) }
             i += 8
             return v
         }

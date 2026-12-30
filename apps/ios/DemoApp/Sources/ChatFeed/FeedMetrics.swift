@@ -70,18 +70,19 @@ final class HitchTracker {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard current != nil else { return }
+        guard var phase = current else { return }
         defer { lastTimestamp = link.timestamp }
         guard lastTimestamp > 0 else { return }
         let actual = link.timestamp - lastTimestamp
         let expected = link.targetTimestamp - link.timestamp
         guard expected > 0 else { return }
-        current!.frames += 1
+        phase.frames += 1
         let late = max(0, actual - expected)
-        current!.hitchMs += late * 1000
-        current!.maxFrameMs = max(current!.maxFrameMs, actual * 1000)
-        if actual > expected * 1.5 { current!.droppedFrames += 1 }
-        if actual > 0.1 { current!.freezes += 1 }
+        phase.hitchMs += late * 1000
+        phase.maxFrameMs = max(phase.maxFrameMs, actual * 1000)
+        if actual > expected * 1.5 { phase.droppedFrames += 1 }
+        if actual > 0.1 { phase.freezes += 1 }
+        current = phase
     }
 }
 

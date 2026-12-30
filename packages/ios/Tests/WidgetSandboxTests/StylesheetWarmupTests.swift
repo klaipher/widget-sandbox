@@ -14,8 +14,8 @@ final class StylesheetWarmupTests: QuickJSTestCase {
         var diags: [String] = []
     }
 
-    private func batch(_ css: String, id: Int) -> String {
-        let text = try! JSONSerialization.data(withJSONObject: [css], options: [])
+    private func batch(_ css: String, id: Int) throws -> String {
+        let text = try JSONSerialization.data(withJSONObject: [css], options: [])
         let quoted = String(decoding: text, as: UTF8.self).dropFirst().dropLast()
         return """
             [{"op":"el","id":2,"tag":"html","attrs":{}},{"op":"el","id":3,"tag":"body","attrs":{}},{"op":"ins","parent":1,"id":2,"before":null},{"op":"ins","parent":2,"id":3,"before":null},\
@@ -30,7 +30,7 @@ final class StylesheetWarmupTests: QuickJSTestCase {
             let cold = try TrustedValidator(theme: theme) { k, d in coldDiags.diags.append(k + "|" + d) }
             for (index, css) in Self.sheets.enumerated() {
                 warm.warmStylesheets(Self.sheets + ["unused { color: blue }"])
-                let json = batch(css, id: 10 + index * 2)
+                let json = try batch(css, id: 10 + index * 2)
                 let a = warm.processOps(json), b = cold.processOps(json)
                 XCTAssertEqual(a, b, css)
                 XCTAssertEqual(warm.thread.sync { warmDiags.diags }, cold.thread.sync { coldDiags.diags }, css)

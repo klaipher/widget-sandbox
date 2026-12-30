@@ -194,7 +194,7 @@ final class SandboxEngineTests: QuickJSTestCase {
     /// the quota (here 100 ms/s so a debug build of quickjs-ng gets there quickly)
     /// defers ticks instead of killing, reports `cpu-throttled`, and a click
     /// still gets through.
-    func testCpuQuotaThrottlesGreedyTimer() {
+    func testCpuQuotaThrottlesGreedyTimer() throws {
         let (d, engine) = run("<p id=\"p\">x</p><script>var ticks = 0; setInterval(function () { var t = performance.now(); while (performance.now() - t < 40) {} ticks++; }, 100);" +
                               "document.addEventListener('click', function () { console.log('click at tick ' + ticks); });</script>", cpuLimitMs: 2000) { $0.cpuQuotaMs = 100 }
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
@@ -203,7 +203,7 @@ final class SandboxEngineTests: QuickJSTestCase {
         XCTAssertNil(d.died)
         XCTAssertTrue(d.diags.contains { $0.0 == "cpu-throttled" }, "\(d.diags)")
         XCTAssertTrue(d.logs.contains { $0.1.hasPrefix("click at tick") }, "events run under throttling: \(d.logs)")
-        let ticks = Int(d.logs.last { $0.1.hasPrefix("click at tick") }!.1.split(separator: " ").last!) ?? -1
+        let ticks = Int(try XCTUnwrap(try XCTUnwrap(d.logs.last { $0.1.hasPrefix("click at tick") }).1.split(separator: " ").last)) ?? -1
         // Unthrottled the interval would tick ~25 times in 2.5 s; 100 ms/s allows 2–3 per second.
         XCTAssertGreaterThan(ticks, 1)
         XCTAssertLessThan(ticks, 12, "\(d.logs)")
@@ -264,13 +264,13 @@ final class SandboxEngineTests: QuickJSTestCase {
         XCTAssertNil(d.died)
     }
 
-    func testCompatPolicyForwardsEveryBridgeCall() {
+    func testCompatPolicyForwardsEveryBridgeCall() throws {
         let (d, engine) = run("<script>TelegramWidget.ready(); setTimeout(() => TelegramWidget.openTelegramLink('https://t.me/later'), 30); Promise.resolve().then(() => TelegramWidget.openLink('https://example.com/boot'));</script>", configure: { $0.policy = .compat })
         let deadline = Date().addingTimeInterval(3)
         while Date() < deadline, !(engine.queue.sync { d.bridge.contains { $0.0 == "openTelegramLink" } }) { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         engine.queue.sync {}
         XCTAssertEqual(engine.queue.sync { d.bridge.map { $0.0 } }.sorted(), ["openLink", "openTelegramLink", "ready"])
-        XCTAssertEqual(engine.queue.sync { d.actions }, [.ready, .openLink(URL(string: "https://example.com/boot")!), .openTelegramLink(URL(string: "https://t.me/later")!)])
+        XCTAssertEqual(engine.queue.sync { d.actions }, [.ready, .openLink(try XCTUnwrap(URL(string: "https://example.com/boot"))), .openTelegramLink(try XCTUnwrap(URL(string: "https://t.me/later")))])
         XCTAssertFalse(engine.queue.sync { d.diags.contains { $0.0 == "activation-blocked" } })
     }
 
@@ -281,7 +281,7 @@ final class SandboxEngineTests: QuickJSTestCase {
 
     /// `ready` needs no gesture; a privileged call from a timer is refused and reported,
     /// the same call from the handler of a trusted click goes through once (the default policy).
-    func testBridgeAndTimers() {
+    func testBridgeAndTimers() throws {
         let (d, engine) = run("<button id='b'>go</button><script>TelegramWidget.ready(); setTimeout(() => TelegramWidget.openLink('https://example.com/later'), 30); document.getElementById('b').addEventListener('click', () => { TelegramWidget.openLink('https://example.com/clicked'); TelegramWidget.openTelegramLink('https://t.me/again'); });</script>")
         let deadline = Date().addingTimeInterval(3)
         while Date() < deadline, !(engine.queue.sync { d.diags.contains { $0.0 == "activation-blocked" } }) { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
@@ -293,7 +293,7 @@ final class SandboxEngineTests: QuickJSTestCase {
         while Date() < clicked, !(engine.queue.sync { d.bridge.contains { $0.0 == "openLink" } }) { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         engine.queue.sync {}
         XCTAssertEqual(engine.queue.sync { d.bridge.filter { $0.0 != "ready" }.map { $0.1 } }, ["[\"https:\\/\\/example.com\\/clicked\"]"], "one press unlocks one call, shared by both link methods")
-        XCTAssertEqual(engine.queue.sync { d.actions }, [.ready, .openLink(URL(string: "https://example.com/clicked")!)])
+        XCTAssertEqual(engine.queue.sync { d.actions }, [.ready, .openLink(try XCTUnwrap(URL(string: "https://example.com/clicked")))])
     }
 }
 
@@ -310,7 +310,7 @@ final class QuickJSContextTests: QuickJSTestCase {
         let made = expectation(description: "created on another thread")
         let t = Thread {
             js = QuickJSContext(memoryLimitBytes: 16 << 20, backend: .native)
-            depthOnCreator = (try? js!.evaluate(probe, filename: "t.js"))?.number ?? -1
+            depthOnCreator = (try? XCTUnwrap(js).evaluate(probe, filename: "t.js"))?.number ?? -1
             made.fulfill()
         }
         t.stackSize = 4 << 20
@@ -318,7 +318,7 @@ final class QuickJSContextTests: QuickJSTestCase {
         wait(for: [made], timeout: 5)
         // Enter from the test thread, whose stack lives at a different address: the
         // reachable depth must be the same, not ~0 (bogus overflow) and not unbounded.
-        let depthHere = try js!.evaluate(probe, filename: "t.js").number ?? -1
+        let depthHere = try XCTUnwrap(js).evaluate(probe, filename: "t.js").number ?? -1
         print("quickjs recursion depth at default stack limit: creator \(depthOnCreator), here \(depthHere)")
         XCTAssertGreaterThan(depthOnCreator, 20)
         XCTAssertGreaterThan(depthHere, 20)

@@ -24,7 +24,7 @@ final class ReferenceWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     private var documentLoaded = false
 
     init(html: String, theme: String, width: CGFloat) {
-        documentURL = URL(string: "\(Self.scheme)://w-\(UUID().uuidString.lowercased())/")!
+        documentURL = URL(string: "\(Self.scheme)://w-\(UUID().uuidString.lowercased())/") ?? URL(filePath: "/dev/null")
         handler = ReferenceSchemeHandler(documentURL: documentURL, html: Self.rewrite(html))
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -115,7 +115,7 @@ final class ReferenceWebView: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     /// `scripts/sync-demo-corpus.ts` from packages/core/src/shared/reference.ts): the profile's UA layer (the root and
     /// text defaults, the client-styled <button>) and the default palettes and reference text tokens as `--tg-*`.
     static let referenceCss: String = Bundle.main.url(forResource: "reference", withExtension: "css", subdirectory: "Corpus")
-        .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        .flatMap { return try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 
     /// = the web dev server's reference mode: a doctype (no library is bundled since profile 1, so a CDN
     /// script fails here as it does in the sandbox) and the renderer's own stylesheet with the reference theme
@@ -188,7 +188,10 @@ final class ReferenceSchemeHandler: NSObject, WKURLSchemeHandler {
             return task.didFailWithError(URLError(.resourceUnavailable))
         }
         let headers = ["Content-Type": type, "Content-Length": String(body.count), "Content-Security-Policy": ReferenceWebView.csp, "Cache-Control": "no-store"]
-        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            return task.didFailWithError(URLError(.badServerResponse))
+        }
+        task.didReceive(response)
         task.didReceive(body)
         task.didFinish()
     }

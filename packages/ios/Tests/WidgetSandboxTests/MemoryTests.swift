@@ -84,21 +84,21 @@ final class MemoryTests: QuickJSTestCase {
         XCTAssertNil(engine.memoryUsage)
     }
 
-    func testCancelledTimersLeaveTheThreadAndStoppedThreadsFreeTheirTimers() {
+    func testCancelledTimersLeaveTheThreadAndStoppedThreadsFreeTheirTimers() throws {
         final class Token {}
         weak var cancelled: Token?
         weak var pending: Token?
         var thread: JSThread? = JSThread(name: "memory-test")
-        autoreleasepool {
+        try autoreleasepool {
             let a = Token(), b = Token()
             cancelled = a
             pending = b
-            let handle = thread!.after(3600) { _ = a }
-            _ = thread!.after(3600) { _ = b }
-            thread!.sync { }
+            let handle = try XCTUnwrap(thread).after(3600) { _ = a }
+            _ = try XCTUnwrap(thread).after(3600) { _ = b }
+            try XCTUnwrap(thread).sync { }
             handle.cancel()
-            thread!.sync { }
-            thread!.sync { }
+            try XCTUnwrap(thread).sync { }
+            try XCTUnwrap(thread).sync { }
         }
         XCTAssertNil(cancelled)
         XCTAssertNotNil(pending)
@@ -124,7 +124,7 @@ final class MemoryTests: QuickJSTestCase {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
             _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
-            return Int(info.phys_footprint)
+            return Int(clamping: info.phys_footprint)
         }
         func pump(until done: () -> Bool, timeout: TimeInterval = 10) {
             let deadline = Date().addingTimeInterval(timeout)
@@ -133,12 +133,12 @@ final class MemoryTests: QuickJSTestCase {
             }
         }
         let html = "<div id=x>hello</div><script>let n = 0; setInterval(() => { document.getElementById('x').textContent = 'tick ' + (++n) }, 30)</script>"
-        func round() -> [() -> AnyObject?] {
+        func round() throws -> [() -> AnyObject?] {
             var weakHosts: [() -> AnyObject?] = []
             var hosts: [WidgetHost] = []
-            autoreleasepool {
+            try autoreleasepool {
                 for _ in 0..<8 {
-                    let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in StubRenderer() })
+                    let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in StubRenderer() })
                     hosts.append(host)
                     weak let weakHost = host
                     weakHosts.append { weakHost }
@@ -153,13 +153,13 @@ final class MemoryTests: QuickJSTestCase {
             }
             return weakHosts
         }
-        let warmHosts = round()
+        let warmHosts = try round()
         pump(until: { warmHosts.allSatisfy { $0() == nil } })
         pump(until: { false }, timeout: 0.5)
         let threadsBefore = threads()
         let warm = footprint()
         for _ in 0..<4 {
-            let weakHosts = round()
+            let weakHosts = try round()
             pump(until: { weakHosts.allSatisfy { $0() == nil } && threads() <= threadsBefore + 1 })
             XCTAssertTrue(weakHosts.allSatisfy { $0() == nil })
         }
@@ -168,6 +168,7 @@ final class MemoryTests: QuickJSTestCase {
     }
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class StubRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?

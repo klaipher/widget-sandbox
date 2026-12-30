@@ -34,7 +34,7 @@ public final class TrustedValidator {
 
     public let thread: JSThread
     private let ownsThread: Bool
-    private var js: QuickJSContext!
+    private var js: QuickJSContext?
     public var onDiag: (String, String) -> Void
     private var icons: IconExpansion?
 
@@ -470,7 +470,7 @@ public final class TrustedValidator {
         thread.sync { [self] in metered { (processOps(json), nodeCount) } }
     }
 
-    public var nodeCount: Int { thread.sync { [self] in native?.nodeCount ?? Int((try? js?.call("__v_nodeCount"))?.number ?? 0) } }
+    public var nodeCount: Int { thread.sync { [self] in native?.nodeCount ?? Int(saturating: (try? js?.call("__v_nodeCount"))?.number ?? 0) } }
 
     /// The loading tasks are over (their ops are in): text changes are rate-limited from now on (validator.ts `markLoaded`).
     public func markLoaded() {

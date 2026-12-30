@@ -94,9 +94,9 @@ final class RendererReuseTests: QuickJSTestCase {
                     if let reusedRenderer { XCTAssertTrue(renderer === reusedRenderer) }
                     reusedRenderer = renderer
                     XCTAssertTrue(renderer.webView.backForwardList.backList.isEmpty)
-                    if index > 0 { pooled.append(host.diagnostics.firstContentMs!) }
+                    if index > 0 { pooled.append(try XCTUnwrap(host.diagnostics.firstContentMs)) }
                 } else if index > 0 {
-                    fresh.append(host.diagnostics.firstContentMs!)
+                    fresh.append(try XCTUnwrap(host.diagnostics.firstContentMs))
                 }
                 host.destroy()
                 if reuse { try await wait { pool.count == 1 } }
@@ -143,13 +143,13 @@ final class RendererReuseTests: QuickJSTestCase {
     }
 
     @MainActor
-    func testTerminatedIdleRendererIsNeverTaken() {
+    func testTerminatedIdleRendererIsNeverTaken() throws {
         let pool = RendererPool.shared
         pool.targetSize = 0
         pool.canRefill = { false }
         defer { pool.targetSize = 0; pool.canRefill = { true } }
         pool.prewarm(1)
-        let renderer = pool.take()!
+        let renderer = try XCTUnwrap(pool.take())
         renderer.webViewWebContentProcessDidTerminate(renderer.webView)
         pool.recycle(renderer)
         XCTAssertEqual(pool.count, 0)

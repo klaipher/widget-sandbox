@@ -49,7 +49,7 @@ final class BoxedEngineDifferentialTests: QuickJSTestCase {
         return r
     }
 
-    private static let number = try! NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?(?:e[-+]?\d+)?"#)
+    private static let numberPattern = Result { try NSRegularExpression(pattern: #"-?\d+(?:\.\d+)?(?:e[-+]?\d+)?"#) }
 
     /// Equal, with numbers (also the ones inside strings, as in a `transform` or a canvas command) equal to nine digits.
     private func same(_ a: Any?, _ b: Any?) -> Bool {
@@ -61,10 +61,11 @@ final class BoxedEngineDifferentialTests: QuickJSTestCase {
         case (let x as String, let y as String):
             if x == y { return true }
             let (nx, ny) = (x as NSString, y as NSString)
-            let (mx, my) = (Self.number.matches(in: x, range: NSRange(location: 0, length: nx.length)), Self.number.matches(in: y, range: NSRange(location: 0, length: ny.length)))
+            guard let number = try? Self.numberPattern.get() else { return false }
+            let (mx, my) = (number.matches(in: x, range: NSRange(location: 0, length: nx.length)), number.matches(in: y, range: NSRange(location: 0, length: ny.length)))
             guard mx.count == my.count, !mx.isEmpty else { return false }
-            guard Self.number.stringByReplacingMatches(in: x, range: NSRange(location: 0, length: nx.length), withTemplate: "#")
-                == Self.number.stringByReplacingMatches(in: y, range: NSRange(location: 0, length: ny.length), withTemplate: "#") else { return false }
+            guard number.stringByReplacingMatches(in: x, range: NSRange(location: 0, length: nx.length), withTemplate: "#")
+                == number.stringByReplacingMatches(in: y, range: NSRange(location: 0, length: ny.length), withTemplate: "#") else { return false }
             return zip(mx, my).allSatisfy { m, n in
                 let (p, q) = (Double(nx.substring(with: m.range)) ?? .nan, Double(ny.substring(with: n.range)) ?? .nan)
                 return p == q || abs(p - q) <= 1e-9 * max(abs(p), abs(q))
@@ -172,11 +173,11 @@ final class BoxedEngineDifferentialTests: QuickJSTestCase {
                 // So a boxed run that differs gets two more tries against fresh native runs. If the engine then
                 // differs from itself between tries, the widget follows the clock: only its first batch can be compared.
                 var natives = [a, b], boxeds = [boxed]
-                while !agree(boxeds.last!.messages, natives.last!.messages, same), boxeds.count < 3 {
+                while !agree(try XCTUnwrap(boxeds.last).messages, try XCTUnwrap(natives.last).messages, same), boxeds.count < 3 {
                     natives.append(run(html, engine: .native))
                     boxeds.append(run(html, engine: .boxed))
                 }
-                let (native, last) = (natives.last!, boxeds.last!)
+                let (native, last) = (try XCTUnwrap(natives.last), try XCTUnwrap(boxeds.last))
                 if agree(last.messages, native.messages, exact) { whole += 1; continue }
                 if agree(last.messages, native.messages, same) { whole += 1; lastDigits.append(name); continue }
                 let steady = natives.allSatisfy { agree($0.messages, a.messages, same) } && boxeds.allSatisfy { agree($0.messages, boxed.messages, same) }

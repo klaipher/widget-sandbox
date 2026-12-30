@@ -13,14 +13,14 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     private static let skeleton = "[{\"op\":\"el\",\"id\":2,\"tag\":\"html\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},{\"op\":\"el\",\"id\":3,\"tag\":\"body\"},{\"op\":\"ins\",\"parent\":2,\"id\":3,\"before\":null}]"
 
-    private func rig(native: Bool, policy: SandboxPolicy = .strict) -> Rig {
-        let r = Rig(native: native, policy: policy)
+    private func rig(native: Bool, policy: SandboxPolicy = .strict) throws -> Rig {
+        let r = try Rig(native: native, policy: policy)
         _ = r.json(Self.skeleton)
         return r
     }
 
-    private func json(_ ops: [[String: Any]]) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: ops), as: UTF8.self)
+    private func json(_ ops: [[String: Any]]) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: ops), as: UTF8.self)
     }
 
     /// A `<style>` element `id` with `css` as its text (text node `id + 1`).
@@ -32,7 +32,7 @@ final class StrictLimitsTests: QuickJSTestCase {
     private func rules(_ n: Int, from: Int = 0) -> String { (0..<n).map { ".r\(from + $0){color:red}" }.joined() }
     private func keyframes(_ n: Int) -> String { (0..<n).map { "@keyframes k\($0){from{opacity:0}50%{opacity:.5}to{opacity:1}}" }.joined() }
 
-    private nonisolated(unsafe) static let canvas: [[String: Any]] = [["op": "el", "id": 9, "tag": "canvas"], ["op": "ins", "parent": 3, "id": 9, "before": NSNull()]]
+    private static var canvas: [[String: Any]] { [["op": "el", "id": 9, "tag": "canvas"], ["op": "ins", "parent": 3, "id": 9, "before": NSNull()]] }
 
     /// `n` fillRect commands as one canvas word payload.
     private func fillRects(_ n: Int) -> WidgetCanvasBatch {
@@ -90,53 +90,53 @@ final class StrictLimitsTests: QuickJSTestCase {
     /// The document's totals are compared with the caps after the whole batch (the tweb audit of v0.4.0): two sheets
     /// rewritten in one task, in either order, and a subtree replaced in one task pass through a sum of the old and the
     /// new that the document never holds.
-    func testTotalsAreComparedAfterTheWholeBatch() {
+    func testTotalsAreComparedAfterTheWholeBatch() throws {
         for native in [false, true] {
             for order in [[11, 21], [21, 11]] {
-                let v = rig(native: native)
-                _ = v.json(json(style(10, rules(200)) + style(20, rules(200, from: 200))))
+                let v = try rig(native: native)
+                _ = v.json(try json(style(10, rules(200)) + style(20, rules(200, from: 200))))
                 let data = [11: rules(300), 21: rules(100, from: 300)]
-                XCTAssertEqual(v.json(json(order.map { ["op": "data", "id": $0, "data": data[$0]!] })).0.count, 2, "native \(native), \(order)")
+                XCTAssertEqual(v.json(try json(try order.map { ["op": "data", "id": $0, "data": try XCTUnwrap(data[$0])] })).0.count, 2, "native \(native), \(order)")
                 XCTAssertNil(v.validator.stopped, "400 rules after the batch (native \(native), \(order))")
-                XCTAssertEqual(v.json(json([["op": "data", "id": 21, "data": rules(101, from: 300)]])).0.count, 0)
+                XCTAssertEqual(v.json(try json([["op": "data", "id": 21, "data": rules(101, from: 300)]])).0.count, 0)
                 XCTAssertEqual(v.validator.stopped, "CSS limit exceeded: 401 rules in the document's stylesheets (max 400)")
             }
             let p = { (id: Int, ch: String) -> [[String: Any]] in
                 [["op": "el", "id": id, "tag": "p"], ["op": "text", "id": id + 1, "data": String(repeating: ch, count: 26_000)],
                  ["op": "ins", "parent": id, "id": id + 1, "before": NSNull()], ["op": "ins", "parent": 3, "id": id, "before": NSNull()]]
             }
-            let t = rig(native: native)
-            _ = t.json(json(p(10, "x")))
-            XCTAssertEqual(t.json(json(p(20, "y") + [["op": "rm", "id": 10]])).0.count, 5, "native \(native)")
+            let t = try rig(native: native)
+            _ = t.json(try json(p(10, "x")))
+            XCTAssertEqual(t.json(try json(p(20, "y") + [["op": "rm", "id": 10]])).0.count, 5, "native \(native)")
             XCTAssertNil(t.validator.stopped, "26 K before and after; 52 K only in the middle of the batch (native \(native))")
-            XCTAssertEqual(t.json(json(p(30, "z"))).0.count, 0)
+            XCTAssertEqual(t.json(try json(p(30, "z"))).0.count, 0)
             XCTAssertEqual(t.validator.stopped, "Text limit exceeded: the document's text is over 49152 characters", "native \(native)")
         }
     }
 
-    func testCssRuleAndKeyframeCapsStopOnBothValidatorPaths() {
+    func testCssRuleAndKeyframeCapsStopOnBothValidatorPaths() throws {
         var stops: [String?] = []
         for native in [false, true] {
-            let v = rig(native: native)
-            let first = v.json(json(style(10, rules(250)) + style(20, rules(150, from: 250))))
-            XCTAssertEqual((first.0 as! [[String: Any]]).filter { $0["op"] as? String == "css" }.count, 2, "native \(native)")
+            let v = try rig(native: native)
+            let first = v.json(try json(style(10, rules(250)) + style(20, rules(150, from: 250))))
+            XCTAssertEqual((try XCTUnwrap(first.0 as? [[String: Any]])).filter { $0["op"] as? String == "css" }.count, 2, "native \(native)")
             XCTAssertNil(v.validator.stopped)
-            _ = v.json(json([["op": "rm", "id": 20]]))
-            _ = v.json(json(style(30, rules(150, from: 400))))
+            _ = v.json(try json([["op": "rm", "id": 20]]))
+            _ = v.json(try json(style(30, rules(150, from: 400))))
             XCTAssertNil(v.validator.stopped, "the removed sheet was refunded (native \(native))")
-            let over = v.json(json(style(40, rules(1, from: 900))))
+            let over = v.json(try json(style(40, rules(1, from: 900))))
             XCTAssertEqual(over.0.count, 0)
             XCTAssertTrue(over.2.contains("limit|CSS limit exceeded: 401 rules in the document's stylesheets (max 400)"), "\(over.2)")
             stops.append(v.validator.stopped)
 
-            let k = rig(native: native)
-            _ = k.json(json(style(10, keyframes(32))))
+            let k = try rig(native: native)
+            _ = k.json(try json(style(10, keyframes(32))))
             XCTAssertNil(k.validator.stopped)
-            XCTAssertEqual(k.json(json([["op": "data", "id": 11, "data": keyframes(33)]])).0.count, 0)
+            XCTAssertEqual(k.json(try json([["op": "data", "id": 11, "data": keyframes(33)]])).0.count, 0)
             XCTAssertEqual(k.validator.stopped, "CSS limit exceeded: 33 @keyframes in the document's stylesheets (max 32)", "native \(native)")
 
-            let compat = rig(native: native, policy: .compat)
-            XCTAssertEqual((compat.json(json(style(10, rules(1000)))).0 as! [[String: Any]]).filter { $0["op"] as? String == "css" }.count, 1)
+            let compat = try rig(native: native, policy: .compat)
+            XCTAssertEqual((try XCTUnwrap(compat.json(json(style(10, rules(1000)))).0 as? [[String: Any]])).filter { $0["op"] as? String == "css" }.count, 1)
             XCTAssertNil(compat.validator.stopped)
         }
         XCTAssertEqual(stops, Array(repeating: "CSS limit exceeded: 401 rules in the document's stylesheets (max 400)", count: 2))
@@ -145,68 +145,68 @@ final class StrictLimitsTests: QuickJSTestCase {
     // MARK: ops per batch, canvas commands per send
 
     /// The twin of strict-limits.test.ts "nodes in the document": compared once the batch is applied, on both paths.
-    func testNodeCapStopsOnEveryPath() {
+    func testNodeCapStopsOnEveryPath() throws {
         let els = { (n: Int, from: Int) in (0..<n).flatMap { [["op": "el", "id": from + $0, "tag": "div"], ["op": "ins", "parent": 3, "id": from + $0, "before": NSNull()]] as [[String: Any]] } }
         for native in [false, true] {
-            let v = rig(native: native)
-            XCTAssertEqual(v.json(json(els(1998, 100))).0.count, 3996, "native \(native)") // html and body are two of them
+            let v = try rig(native: native)
+            XCTAssertEqual(v.json(try json(els(1998, 100))).0.count, 3996, "native \(native)") // html and body are two of them
             XCTAssertNil(v.validator.stopped)
-            XCTAssertEqual(v.json(json(els(1, 5000))).0.count, 0)
+            XCTAssertEqual(v.json(try json(els(1, 5000))).0.count, 0)
             XCTAssertEqual(v.validator.stopped, "Node limit exceeded: 2001 nodes in the document (max 2000)", "native \(native)")
             // A document rebuilt in one batch, the old nodes removed after the new ones are made.
-            let r = rig(native: native)
-            _ = r.json(json(els(1500, 100)))
-            XCTAssertEqual(r.json(json(els(1500, 10_000) + (0..<1500).map { ["op": "rm", "id": 100 + $0] })).0.count, 4500, "native \(native)")
+            let r = try rig(native: native)
+            _ = r.json(try json(els(1500, 100)))
+            XCTAssertEqual(r.json(try json(els(1500, 10_000) + (0..<1500).map { ["op": "rm", "id": 100 + $0] })).0.count, 4500, "native \(native)")
             XCTAssertNil(r.validator.stopped)
-            let compat = rig(native: native, policy: .compat)
-            _ = compat.json(json(els(3000, 100)))
+            let compat = try rig(native: native, policy: .compat)
+            _ = compat.json(try json(els(3000, 100)))
             XCTAssertNil(compat.validator.stopped)
         }
     }
 
-    func testOpsPerBatchCapStopsOnEveryPath() {
+    func testOpsPerBatchCapStopsOnEveryPath() throws {
         // One text node and its changes: n ops without passing the node cap.
         let texts = { (n: Int, from: Int) in [["op": "text", "id": from, "data": ""] as [String: Any]] + (1..<n).map { ["op": "data", "id": from, "data": String($0 % 10)] as [String: Any] } }
         for native in [false, true] {
-            let v = rig(native: native)
-            XCTAssertEqual(v.json(json(texts(10_000, 100))).0.count, 10_000)
-            let over = v.json(json(texts(10_001, 20_100)))
+            let v = try rig(native: native)
+            XCTAssertEqual(v.json(try json(texts(10_000, 100))).0.count, 10_000)
+            let over = v.json(try json(texts(10_001, 20_100)))
             XCTAssertEqual(over.0.count, 0)
             XCTAssertEqual(over.2, ["limit|Ops limit exceeded: 10001 operations in one batch (max 10000)"])
             XCTAssertEqual(v.validator.stopped, "Ops limit exceeded: 10001 operations in one batch (max 10000)")
-            let compat = rig(native: native, policy: .compat)
-            XCTAssertEqual(compat.json(json(texts(10_001, 100))).0.count, 10_001)
+            let compat = try rig(native: native, policy: .compat)
+            XCTAssertEqual(compat.json(try json(texts(10_001, 100))).0.count, 10_001)
             XCTAssertNil(compat.validator.stopped)
         }
         for policy in [SandboxPolicy.strict, .compat] {
-            let v = rig(native: true, policy: policy)
+            let v = try rig(native: true, policy: policy)
             var encoder = BinaryOpsEncoder()
             encoder.begin(reset: true)
-            for i in 0..<10_001 { encoder.text(Int32(100 + i), "", code: .text) }
+            for i in 0..<10_001 { encoder.text(Int32(clamping: 100 + i), "", code: .text) }
             let out = v.binary(encoder.finish())
             XCTAssertEqual(out.0.count, policy == .strict ? 0 : 10_001)
             XCTAssertEqual(v.validator.stopped, policy == .strict ? "Ops limit exceeded: 10001 operations in one batch (max 10000)" : nil)
         }
     }
 
-    func testCanvasCommandsPerSendStopOnEveryPath() {
+    func testCanvasCommandsPerSendStopOnEveryPath() throws {
         let cmds = { (n: Int) in (0..<n).map { ["c", "fillRect", $0, 0, 1, 1] as [Any] } }
         let reason = "Canvas limit exceeded: 4001 commands in one send (max 4000)"
         for native in [false, true] {
-            let v = rig(native: native)
-            _ = v.json(json(Self.canvas))
-            let fits = v.json(json([["op": "canvas", "id": 9, "cmds": cmds(4000)]])).0 as! [[String: Any]]
+            let v = try rig(native: native)
+            _ = v.json(try json(Self.canvas))
+            let fits = try XCTUnwrap(v.json(json([["op": "canvas", "id": 9, "cmds": cmds(4000)]])).0 as? [[String: Any]])
             XCTAssertEqual((fits.first?["cmds"] as? [Any])?.count, 4000)
-            XCTAssertEqual(v.json(json([["op": "canvas", "id": 9, "cmds": cmds(4001)]])).0.count, 0)
+            XCTAssertEqual(v.json(try json([["op": "canvas", "id": 9, "cmds": cmds(4001)]])).0.count, 0)
             XCTAssertEqual(v.validator.stopped, reason, "native \(native)")
-            let compat = rig(native: native, policy: .compat)
-            _ = compat.json(json(Self.canvas))
-            let all = compat.json(json([["op": "canvas", "id": 9, "cmds": cmds(10_001)]])).0 as! [[String: Any]]
+            let compat = try rig(native: native, policy: .compat)
+            _ = compat.json(try json(Self.canvas))
+            let all = try XCTUnwrap(compat.json(json([["op": "canvas", "id": 9, "cmds": cmds(10_001)]])).0 as? [[String: Any]])
             XCTAssertEqual((all.first?["cmds"] as? [Any])?.count, 10_001)
         }
         // Canvas words through the native model (binary ops).
         for (count, stops) in [(4000, false), (4001, true)] {
-            let v = rig(native: true)
+            let v = try rig(native: true)
             var encoder = BinaryOpsEncoder()
             encoder.begin(reset: true)
             encoder.element(9, tag: "canvas", svg: false, attributes: [])
@@ -218,8 +218,8 @@ final class StrictLimitsTests: QuickJSTestCase {
         }
         // The canvas-word shortcut of the script validator's host takes 4000; 4001 go through the validator, which stops.
         for (count, stops) in [(4000, false), (4001, true)] {
-            let v = rig(native: false)
-            _ = v.json(json(Self.canvas))
+            let v = try rig(native: false)
+            _ = v.json(try json(Self.canvas))
             let result = v.validator.processOpsForRenderer("[{\"op\":\"canvas\",\"id\":9,\"bin\":7}]", canvas: [7: fillRects(count)], typed: true)
             if stops {
                 guard case .empty = result else { return XCTFail("4001 commands reached the renderer") }
@@ -236,7 +236,7 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     // MARK: text values and attributes
 
-    func testTextAndAttributeCapsStopOnBothValidatorPaths() {
+    func testTextAndAttributeCapsStopOnBothValidatorPaths() throws {
         let big = String(repeating: "b", count: 32 * 1024 + 1)
         let text = "Text limit exceeded: a text value of 32769 characters (max 32768)"
         let attribute = "Attribute limit exceeded: a value of 8193 characters (max 8192)"
@@ -252,12 +252,12 @@ final class StrictLimitsTests: QuickJSTestCase {
         for (what, ops, reason) in cases {
             var results: [(NSArray, Int, [String])] = []
             for native in [false, true] {
-                let v = rig(native: native)
-                let out = v.json(json([["op": "text", "id": 30, "data": "before"]] + ops))
+                let v = try rig(native: native)
+                let out = v.json(try json([["op": "text", "id": 30, "data": "before"]] + ops))
                 XCTAssertEqual(out.0.count, 0, "\(what): its batch is refused whole (native \(native))")
                 XCTAssertEqual(v.validator.stopped, reason, "\(what) (native \(native))")
                 XCTAssertTrue(out.2.contains("limit|" + reason), "\(what) (native \(native)): \(out.2)")
-                XCTAssertEqual(v.json(json([["op": "text", "id": 31, "data": "after"]])).0.count, 0, "\(what): a stopped validator refuses every batch")
+                XCTAssertEqual(v.json(try json([["op": "text", "id": 31, "data": "after"]])).0.count, 0, "\(what): a stopped validator refuses every batch")
                 results.append(out)
             }
             XCTAssertEqual(results[1].0, results[0].0, what)
@@ -265,30 +265,30 @@ final class StrictLimitsTests: QuickJSTestCase {
         }
         // 32 KB and 8 KB pass.
         for native in [false, true] {
-            let v = rig(native: native)
-            let fits = v.json(json([["op": "text", "id": 20, "data": "x"], ["op": "ins", "parent": 3, "id": 20, "before": NSNull()], ["op": "data", "id": 20, "data": String(repeating: "a", count: 32 * 1024)],
+            let v = try rig(native: native)
+            let fits = v.json(try json([["op": "text", "id": 20, "data": "x"], ["op": "ins", "parent": 3, "id": 20, "before": NSNull()], ["op": "data", "id": 20, "data": String(repeating: "a", count: 32 * 1024)],
                                     ["op": "el", "id": 22, "tag": "div", "attrs": ["data-label": String(repeating: "x", count: 8192)]]]))
             XCTAssertEqual(fits.0.count, 4)
             XCTAssertNil(v.validator.stopped)
         }
         // Compat keeps the old caps and never stops.
         for native in [false, true] {
-            let v = rig(native: native, policy: .compat)
-            XCTAssertEqual(v.json(json([["op": "text", "id": 21, "data": big], ["op": "el", "id": 22, "tag": "div", "attrs": ["data-label": big]]])).0.count, 2)
+            let v = try rig(native: native, policy: .compat)
+            XCTAssertEqual(v.json(try json([["op": "text", "id": 21, "data": big], ["op": "el", "id": 22, "tag": "div", "attrs": ["data-label": big]]])).0.count, 2)
             XCTAssertNil(v.validator.stopped)
         }
     }
 
     /// A canvas string past 32 KB in a word payload never takes a shortcut to the renderer: the native model and the
     /// script validator's host both send it through the validator, which stops the widget.
-    func testLongCanvasStringsInWordPayloadsStop() {
+    func testLongCanvasStringsInWordPayloadsStop() throws {
         let big = String(repeating: "b", count: 32 * 1024 + 1)
         let payloads = [
             WidgetCanvasBatch(words: [1, 0, 0, 1, 1, 1], strings: ["fillStyle", big]),
             WidgetCanvasBatch(words: [5, -1, 1, 1, 1, 0], strings: [big]),
         ]
         for batch in payloads {
-            let native = rig(native: true)
+            let native = try rig(native: true)
             var encoder = BinaryOpsEncoder()
             encoder.begin(reset: true)
             encoder.element(9, tag: "canvas", svg: false, attributes: [])
@@ -297,8 +297,8 @@ final class StrictLimitsTests: QuickJSTestCase {
             XCTAssertEqual(native.binary(encoder.finish(), canvas: [7: batch]).0.count, 0)
             XCTAssertEqual(native.validator.stopped, "Text limit exceeded: a text value of 32769 characters (max 32768)")
 
-            let script = rig(native: false)
-            _ = script.json(json(Self.canvas))
+            let script = try rig(native: false)
+            _ = script.json(try json(Self.canvas))
             guard case .empty = script.validator.processOpsForRenderer("[{\"op\":\"canvas\",\"id\":9,\"bin\":7}]", canvas: [7: batch], typed: true) else { return XCTFail("a 32 KB + 1 string reached the renderer") }
             XCTAssertEqual(script.validator.stopped, "Text limit exceeded: a text value of 32769 characters (max 32768)")
         }
@@ -322,7 +322,7 @@ final class StrictLimitsTests: QuickJSTestCase {
     /// strict-limits.test.ts, "2048² pixels over the widget's canvases draw; one more stops the widget, by attribute or
     /// by the shim's r; removing a canvas refunds it", on the script validator and the native model: the same ops, the
     /// same diagnostics, the same reason.
-    func testCanvasPixelsStopOnBothValidatorPaths() {
+    func testCanvasPixelsStopOnBothValidatorPaths() throws {
         let steps: [(String, String?)] = [
             ("[" + canvasEl(10, ["width": "2048", "height": "1024"]) + "," + canvasEl(11) + "]", nil),
             // 2048 × 1024 + 2048 × 1024 = 2048²: still fits (the second canvas was 300 × 150)
@@ -334,7 +334,7 @@ final class StrictLimitsTests: QuickJSTestCase {
         var results: [[(NSArray, Int, [String])]] = []
         var nanSteps: [[(NSArray, Int, [String])]] = []
         for native in [false, true] {
-            let v = rig(native: native)
+            let v = try rig(native: native)
             var outs: [(NSArray, Int, [String])] = []
             for (k, (batch, stop)) in steps.enumerated() {
                 let out = v.json(batch)
@@ -350,13 +350,13 @@ final class StrictLimitsTests: QuickJSTestCase {
             XCTAssertEqual(v.json("[{\"op\":\"rm\",\"id\":12}," + canvasEl(14) + "]").0.count, 0, "a stopped validator refuses every batch (native \(native))")
             results.append(outs)
 
-            let w = rig(native: native)
+            let w = try rig(native: native)
             _ = w.json("[" + canvasEl(10) + "]")
             XCTAssertEqual(w.json("[{\"op\":\"attr\",\"id\":10,\"name\":\"width\",\"value\":\"30000\"}]").0.count, 0)
             XCTAssertEqual(w.validator.stopped, "Canvas limit exceeded: canvases of 4500000 pixels together (max 4194304)", "native \(native)")
 
             // a size past 2147483647 is the default, so 0 × 1e310 cannot make the sum NaN and switch the cap off
-            let n = rig(native: native)
+            let n = try rig(native: native)
             let nan = n.json("[" + canvasEl(10, ["width": "0", "height": "1" + String(repeating: "0", count: 310)]) + "]")
             XCTAssertNil(n.validator.stopped, "native \(native)")
             let past = n.json("[" + canvasEl(11, ["width": "4096", "height": "2048"]) + "]")
@@ -364,7 +364,7 @@ final class StrictLimitsTests: QuickJSTestCase {
             XCTAssertTrue(n.validator.stopped?.hasPrefix("Canvas limit exceeded: canvases of 8388608 pixels together") ?? false, "native \(native): \(String(describing: n.validator.stopped))")
             nanSteps.append([nan, past])
 
-            let c = rig(native: native, policy: .compat)
+            let c = try rig(native: native, policy: .compat)
             XCTAssertEqual(c.json("[" + canvasEl(10, ["width": "8192", "height": "8192"]) + "]").0.count, 2)
             XCTAssertEqual(c.json("[{\"op\":\"canvas\",\"id\":10,\"cmds\":[[\"r\",16384,16384]]}]").0.count, 1)
             XCTAssertNil(c.validator.stopped, "compat leaves canvas sizes to the renderer (native \(native))")
@@ -382,7 +382,7 @@ final class StrictLimitsTests: QuickJSTestCase {
     /// A canvas's size by HTML's rules for non-negative integers (`width` / `height` on creation, `attr`, `rattr` back to
     /// 300 × 150), a removed subtree refunding its canvases, a send's `r`s in order, and the reason's number as JS
     /// prints it: the native model gives what the script validator gives, op for op.
-    func testCanvasSizesMatchTheScriptValidator() {
+    func testCanvasSizesMatchTheScriptValidator() throws {
         XCTAssertEqual(NativeValidator.canvasDimension(" \t\n\u{c}\r+2048xx"), 2048)
         XCTAssertEqual(NativeValidator.canvasDimension("007"), 7)
         for value in ["", "-5", "+", "++5", " + 5", "\u{a0}12", "\u{b}12", "\u{FF11}\u{FF12}", "x12"] { XCTAssertNil(NativeValidator.canvasDimension(value), value) }
@@ -426,7 +426,7 @@ final class StrictLimitsTests: QuickJSTestCase {
         for (what, batches, stop) in scripts {
             var results: [[(NSArray, Int, [String])]] = []
             for native in [false, true] {
-                let v = rig(native: native)
+                let v = try rig(native: native)
                 results.append(batches.map { v.json($0) })
                 XCTAssertEqual(v.validator.stopped, stop, "\(what) (native \(native))")
             }
@@ -440,7 +440,7 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     /// The shim's `r` as canvas words through the native model (binary ops): the envelope's shortcut and the general
     /// path size the canvas as the script validator does with the same commands as JSON, and stop at the same `r`.
-    func testCanvasWordResizesStopWhereTheScriptValidatorDoes() {
+    func testCanvasWordResizesStopWhereTheScriptValidatorDoes() throws {
         let big = String(repeating: "b", count: 32 * 1024 + 1)
         let cases: [(String, WidgetCanvasBatch, String, String?)] = [
             ("fits", resize(2048, 1024), "[[\"r\",2048,1024]]", nil),
@@ -457,12 +457,12 @@ final class StrictLimitsTests: QuickJSTestCase {
         ]
         for (what, batch, json, stop) in cases {
             XCTAssertEqual(CanvasWords.commandsJSON(batch).map { Rig.normalized($0) }, Rig.normalized(json), what)
-            let script = rig(native: false)
+            let script = try rig(native: false)
             _ = script.json("[" + canvasEl(10, ["width": "2048", "height": "1024"]) + "," + canvasEl(11) + "]")
             let expected = script.json("[{\"op\":\"canvas\",\"id\":11,\"cmds\":\(json)}]")
             XCTAssertEqual(script.validator.stopped, stop, what)
 
-            let native = rig(native: true)
+            let native = try rig(native: true)
             var encoder = BinaryOpsEncoder()
             encoder.begin(reset: true)
             encoder.element(10, tag: "canvas", svg: false, attributes: [("width", "2048"), ("height", "1024")])
@@ -485,10 +485,10 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     /// The script validator's host sends canvas words straight to the renderer when they pass the envelope; under strict
     /// a payload with an `r` goes through the validator instead, which counts the canvas pixels and stops past 2048².
-    func testTheCanvasWordShortcutLeavesResizesToTheValidatorUnderStrict() {
+    func testTheCanvasWordShortcutLeavesResizesToTheValidatorUnderStrict() throws {
         let send = "[{\"op\":\"canvas\",\"id\":9,\"bin\":7}]"
-        let v = rig(native: false)
-        _ = v.json(json(Self.canvas))
+        let v = try rig(native: false)
+        _ = v.json(try json(Self.canvas))
         guard case .ops = v.validator.processOpsForRenderer(send, canvas: [7: fillRects(1)], typed: true) else { return XCTFail("expected the shortcut") }
         XCTAssertEqual(v.validator.nativeCanvasBatches, 1)
         guard case .ops(let fits) = v.validator.processOpsForRenderer(send, canvas: [7: resize(2048, 2048)], typed: true) else { return XCTFail("2048² fits") }
@@ -498,8 +498,8 @@ final class StrictLimitsTests: QuickJSTestCase {
         XCTAssertEqual(v.validator.stopped, "Canvas limit exceeded: canvases of 4196352 pixels together (max 4194304)")
         XCTAssertEqual(v.validator.nativeCanvasBatches, 1)
 
-        let compat = rig(native: false, policy: .compat)
-        _ = compat.json(json(Self.canvas))
+        let compat = try rig(native: false, policy: .compat)
+        _ = compat.json(try json(Self.canvas))
         guard case .ops = compat.validator.processOpsForRenderer(send, canvas: [7: resize(16384, 16384)], typed: true) else { return XCTFail("compat takes the shortcut") }
         XCTAssertEqual(compat.validator.nativeCanvasBatches, 1)
         XCTAssertNil(compat.validator.stopped)
@@ -507,7 +507,7 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     /// A widget whose canvases pass 2048² pixels together is stopped with the validator's reason, through the real engine
     /// and host, on the script validator and on the native model with canvas words.
-    func testCanvasPixelsPast2048SquaredStopTheWidget() {
+    func testCanvasPixelsPast2048SquaredStopTheWidget() throws {
         let html = "<canvas id=a width=2048 height=1024></canvas><canvas id=b></canvas><p id=p>first</p><script>var b = document.getElementById('b'); b.getContext('2d').fillRect(0, 0, 1, 1);" +
             "setTimeout(function () { b.width = 2048; b.height = 1024; b.getContext('2d').fillRect(0, 0, 1, 1); document.getElementById('p').textContent = 'second'; }, 10);" +
             "setTimeout(function () { document.body.appendChild(document.createElement('canvas')); document.getElementById('p').textContent = 'never'; }, 40);</script>"
@@ -517,7 +517,7 @@ final class StrictLimitsTests: QuickJSTestCase {
             var options = WidgetHost.Options()
             options.cpuLimitMs = 2000
             options.features = features
-            let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+            let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
             defer { host.destroy() }
             let deadline = Date().addingTimeInterval(10)
             while host.diagnostics.dead == nil && Date() < deadline {
@@ -579,7 +579,7 @@ final class StrictLimitsTests: QuickJSTestCase {
 
     /// A widget whose script sets a 40 000-character text node is stopped with the validator's reason, through the
     /// real engine and host, on both validator paths: the renderer keeps its last render, frozen, and gets nothing after.
-    func testATextNodeOver32KBStopsTheWidget() {
+    func testATextNodeOver32KBStopsTheWidget() throws {
         let html = "<p id=p>first</p><script>setTimeout(function () { document.getElementById('p').textContent = 'x'.repeat(40000); }, 10); setTimeout(function () { document.getElementById('p').textContent = 'never'; }, 30); setTimeout(function () { localStorage.setItem('k', 'late'); }, 40);</script>"
         let reason = "Text limit exceeded: a text value of 40000 characters (max 32768)"
         for binary in [false, true] {
@@ -587,7 +587,7 @@ final class StrictLimitsTests: QuickJSTestCase {
             var options = WidgetHost.Options()
             options.cpuLimitMs = 2000
             if binary { options.features = ["binaryOps"] }
-            let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+            let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
             var commits = 0
             host.onStorageCommit = { _, _ in commits += 1 }
             defer { host.destroy() }
@@ -615,6 +615,7 @@ final class StrictLimitsTests: QuickJSTestCase {
         var frames = 0
         var died: String?
         func engineRequestsFrame(_ engine: SandboxEngine) {
+            // Sendable: `frame(time:)` moves to the engine's queue by itself.
             nonisolated(unsafe) weak let later = engine
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.016) { later?.frame(time: CACurrentMediaTime() * 1000) }
         }

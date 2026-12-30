@@ -9,7 +9,7 @@ final class HostOpsFuzzTests: QuickJSTestCase {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return state >> 33
         }
-        mutating func int(_ n: Int) -> Int { Int(next() % UInt64(max(n, 1))) }
+        mutating func int(_ n: Int) -> Int { Int(clamping: next() % UInt64(clamping: max(n, 1))) }
     }
 
     func seed() -> BinaryOpsPayload {
@@ -37,25 +37,26 @@ final class HostOpsFuzzTests: QuickJSTestCase {
         var w = p.words, s = p.strings
         for _ in 0..<(1 + r.int(6)) {
             switch r.int(9) {
-            case 0 where w.count > 2: w[2 + r.int(w.count - 2)] = Int32(truncatingIfNeeded: Int64(r.next()) - (1 << 30))
-            case 1 where w.count > 2: w[2 + r.int(w.count - 2)] = Int32(r.int(14))
+            case 0 where w.count > 2: w[2 + r.int(w.count - 2)] = Int32(truncatingIfNeeded: Int64(clamping: r.next()) - (1 << 30))
+            case 1 where w.count > 2: w[2 + r.int(w.count - 2)] = Int32(clamping: r.int(14))
             case 2 where w.count > 2: w[2 + r.int(w.count - 2)] = [Int32.max, Int32.min, -1, 0, 1, 4096, 65536][r.int(7)]
             case 3 where w.count > 3: w.removeSubrange((2 + r.int(w.count - 3))...)
-            case 4: w.append(Int32(r.int(14))); w.append(Int32(r.int(300)))
-            case 5 where !s.isEmpty: s[r.int(s.count)] = UInt8(r.int(256))
+            case 4: w.append(Int32(clamping: r.int(14))); w.append(Int32(clamping: r.int(300)))
+            case 5 where !s.isEmpty: s[r.int(s.count)] = UInt8(clamping: r.int(256))
             case 6 where !s.isEmpty: s.removeLast(r.int(s.count))
             case 7: s += Array("\u{0}\u{FFFF}\u{1F600}\\68ttp://127.0.0.1:9999/hit/m".utf8)
-            case 8: w[1] = Int32(r.int(1000)) - 10
+            case 8: w[1] = Int32(clamping: r.int(1000)) - 10
             default: break
             }
         }
         return BinaryOpsPayload(words: w, strings: s)
     }
 
-    static let fetchable = try! NSRegularExpression(pattern: ##"url\(\s*\\?['"]?\s*(https?|javascript|file|ftp):|@import|\["(href|src|srcset|xlink:href|action|poster|data|background)","[^"]*(https?:|javascript:|file:)|\["on[a-z]+","##)
+    static let fetchablePattern = Result { try NSRegularExpression(pattern: ##"url\(\s*\\?['"]?\s*(https?|javascript|file|ftp):|@import|\["(href|src|srcset|xlink:href|action|poster|data|background)","[^"]*(https?:|javascript:|file:)|\["on[a-z]+","##) }
 
     static func dangerous(_ text: String) -> Bool {
-        fetchable.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        guard let fetchable = try? fetchablePattern.get() else { return true }
+        return fetchable.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     func testDetectorCatchesTheSeedPatterns() {
@@ -65,7 +66,7 @@ final class HostOpsFuzzTests: QuickJSTestCase {
         XCTAssertFalse(Self.dangerous(#"{"value":"u"l(http://x)""}"#))
     }
 
-    func testMutatedBinaryOpStreamsNeverCrashOrLeak() {
+    func testMutatedBinaryOpStreamsNeverCrashOrLeak() throws {
         let validator = TrustedValidator.background(theme: "light", resources: .shared, thread: nil) { _, _ in }
         validator.useNativeModel(true)
         var r = RNG(state: 0x7EDBEEF)
@@ -83,7 +84,7 @@ final class HostOpsFuzzTests: QuickJSTestCase {
             case .json(let json): out = json
             case .ops(let ops): out = WidgetOp.json(ops)
             }
-            let lower = HostOpsAttackTests.withoutTextData("{\"ops\":" + (out.isEmpty ? "[]" : out) + "}").lowercased()
+            let lower = try HostOpsAttackTests.withoutTextData("{\"ops\":" + (out.isEmpty ? "[]" : out) + "}").lowercased()
             if Self.dangerous(lower) {
                 leaks.append("#\(i): " + String(out.prefix(1500)))
                 if leaks.count > 5 { break }

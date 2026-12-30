@@ -36,21 +36,20 @@ struct PauseProbeView: View {
         guard let model = try? WidgetModel(html: Self.html, theme: WidgetTheme(), width: 360) else { status = "cannot create the widget"; return }
         self.model = model
         var report = Report()
-        let sleep = { (s: Double) in try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
         var deadline = Date().addingTimeInterval(15)
-        while Date() < deadline, !(model.diagnostics.loaded && model.diagnostics.stats.tasks > 20) { await sleep(0.05) }
+        while Date() < deadline, !(model.diagnostics.loaded && model.diagnostics.stats.tasks > 20) { guard await paused(0.05) else { return } }
         report.visibleTasks = model.diagnostics.stats.tasks
 
         guard let window = NSApplication.shared.windows.first(where: { $0.isVisible }) else { status = "no window"; return }
         window.miniaturize(nil)
-        await sleep(1.0) // the occlusion event, the visibility task and an in-flight frame
+        guard await paused(1) else { return } // the occlusion event, the visibility task and an in-flight frame
         report.minimisedStart = model.diagnostics.stats.tasks
-        await sleep(1.5)
+        guard await paused(1.5) else { return }
         report.minimisedEnd = model.diagnostics.stats.tasks
 
         window.deminiaturize(nil)
         deadline = Date().addingTimeInterval(5)
-        while Date() < deadline, model.diagnostics.stats.tasks < report.minimisedEnd + 10 { await sleep(0.05) }
+        while Date() < deadline, model.diagnostics.stats.tasks < report.minimisedEnd + 10 { guard await paused(0.05) else { return } }
         report.restoredTasks = model.diagnostics.stats.tasks
         report.visibility = await withCheckedContinuation { c in model.host.evaluateInRenderer("document.getElementById('s').textContent") { c.resume(returning: $0) } }
         status = (report.pass ? "pass" : "FAIL") + " — visible \(report.visibleTasks), minimised \(report.minimisedStart)→\(report.minimisedEnd), restored \(report.restoredTasks), \(report.visibility)"

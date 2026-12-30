@@ -3,8 +3,8 @@ import XCTest
 
 final class FirstContentTests: QuickJSTestCase {
     @MainActor
-    func testSizeReportedWhileApplyingOpsCountsAsFirstContent() {
-        let host = try! WidgetHost(html: "<div style='height:120px'>Hello</div>", theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in SynchronousSizeRenderer() })
+    func testSizeReportedWhileApplyingOpsCountsAsFirstContent() throws {
+        let host = try WidgetHost(html: "<div style='height:120px'>Hello</div>", theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in SynchronousSizeRenderer() })
         defer { host.destroy() }
         let deadline = Date().addingTimeInterval(5)
         while host.diagnostics.firstContentMs == nil && Date() < deadline {
@@ -65,6 +65,7 @@ final class FirstContentTests: QuickJSTestCase {
     }
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class EarlySizeRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
@@ -100,6 +101,7 @@ private final class EarlySizeRenderer: Renderer, @unchecked Sendable {
     func destroy() {}
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class SynchronousSizeRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
