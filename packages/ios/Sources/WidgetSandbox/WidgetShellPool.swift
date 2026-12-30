@@ -38,8 +38,8 @@ public final class WidgetShellPool: Sendable {
         set { state.withLock { $0.targetSize = newValue } }
     }
     public var made: Int { state.withLock { $0.made } }
-    var taken: Int { state.withLock { $0.taken } }
-    var misses: Int { state.withLock { $0.misses } }
+    public var taken: Int { state.withLock { $0.taken } }
+    public var misses: Int { state.withLock { $0.misses } }
 
     static func makeContainer(_ renderer: Renderer, width: CGFloat) -> WidgetContainerView {
         // Views are made on the main thread only, which `assumeIsolated` checks.
@@ -48,7 +48,7 @@ public final class WidgetShellPool: Sendable {
             let container = WidgetContainerView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
             unsafe renderer.view.frame = container.bounds
             #if canImport(UIKit)
-            renderer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            unsafe renderer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.clipsToBounds = true
             #else
             unsafe renderer.view.autoresizingMask = [.width, .height]

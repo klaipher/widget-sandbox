@@ -1252,7 +1252,7 @@ final class WidgetContainerView: UIView {
     nonisolated(unsafe) var onWindowChange: ((Bool) -> Void)?
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        onWindowChange?(window != nil)
+        unsafe onWindowChange?(window != nil)
     }
 }
 #elseif canImport(AppKit)

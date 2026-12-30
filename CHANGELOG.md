@@ -12,6 +12,8 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
     synchronisation; `EnginePool` and `ValidatorPool` read their settings off the main thread while it wrote them.
   - `WKNavigationDelegate` / `WKUIDelegate` methods carry the SDK's `@MainActor @Sendable` handler types: in the Swift 6
     mode the old signatures only nearly match and WebKit would not call them.
+  - Follow-up: the UIKit branches of `WidgetHost` and `WidgetShellPool` carry the marks too (two uses failed an iOS build
+    under strict memory safety), and `WidgetShellPool.taken` / `misses` are public again.
   - Checked: old and new parsers give the same results on 2 million mutated inputs; the test target type-checks. Parser
     times measured on the host (release): equal or faster, except canvas word decoding (+4 to 6 %, about 0.2 µs a batch)
     and the validator's name checks (under 1 ns a name).
