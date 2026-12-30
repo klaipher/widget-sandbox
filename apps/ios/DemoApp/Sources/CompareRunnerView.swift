@@ -79,11 +79,17 @@ struct CompareRunnerView: View {
         return s.isEmpty ? 0 : s[s.count / 2]
     }
 
+    private func stop() {
+        sandbox = nil
+        reference = nil
+        running = false
+    }
+
     @MainActor
     private func run() async {
         running = true
         rows = []
-        let tick: UInt64 = 20_000_000
+        let tick = 0.02
         for group in groups {
             for file in Corpus.files(in: group) {
                 let html = Corpus.html(group: group, file: file)
@@ -93,7 +99,7 @@ struct CompareRunnerView: View {
                     sandbox = model
                     let t0 = Date()
                     let deadline = t0.addingTimeInterval(10)
-                    while Date() < deadline, !model.diagnostics.loaded, model.diagnostics.dead == nil { try? await Task.sleep(nanoseconds: tick) }
+                    while Date() < deadline, !model.diagnostics.loaded, model.diagnostics.dead == nil { guard await paused(tick) else { return stop() } }
                     if model.diagnostics.loaded { sandboxWall = Date().timeIntervalSince(t0) * 1000 }
                     sandboxJs = model.diagnostics.stats.jsMs
                     sandboxOk = model.diagnostics.loaded && model.diagnostics.dead == nil
@@ -104,7 +110,7 @@ struct CompareRunnerView: View {
                 reference = ref
                 var referenceWall: Double?
                 let deadline = Date().addingTimeInterval(10)
-                while Date() < deadline, !ref.loaded { try? await Task.sleep(nanoseconds: tick) }
+                while Date() < deadline, !ref.loaded { guard await paused(tick) else { return stop() } }
                 if ref.loaded { referenceWall = ref.loadedAfterMs }   // measured at the event, not at the poll tick
                 rows.append(Row(group: group, file: file, sandboxWallMs: sandboxWall, sandboxJsMs: sandboxJs, sandboxOk: sandboxOk,
                                 referenceWallMs: referenceWall, referenceLoadMs: ref.loadMs, referenceOk: ref.loaded && ref.errors.isEmpty, referenceErrors: ref.errors))

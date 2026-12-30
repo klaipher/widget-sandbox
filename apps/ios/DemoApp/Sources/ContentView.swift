@@ -598,9 +598,10 @@ struct DiagnosticsPanel: View {
             Text("bubble \(Int(d.height)) pt · resize anchor \(d.resizeAnchor.rawValue): " + (d.resizeAnchor == .bottom ? "grows and shrinks upward, its bottom stays" : "grows and shrinks downward, its top stays"))
                 .font(.caption2).foregroundStyle(.secondary)
             ForEach(d.diags.keys.sorted(), id: \.self) { k in
-                let e = d.diags[k]!
-                Text("\(k) ×\(e.count): \(e.details.suffix(2).joined(separator: " · "))").font(.caption2).lineLimit(2)
-                    .foregroundStyle(["url-blocked", "network-blocked", "navigation-blocked", "protocol-violation", "renderer-violation"].contains(k) ? .red : .orange)
+                if let e = d.diags[k] {
+                    Text("\(k) ×\(e.count): \(e.details.suffix(2).joined(separator: " · "))").font(.caption2).lineLimit(2)
+                        .foregroundStyle(["url-blocked", "network-blocked", "navigation-blocked", "protocol-violation", "renderer-violation"].contains(k) ? .red : .orange)
+                }
             }
             ForEach(Array(d.actions.suffix(10).enumerated()), id: \.offset) { _, a in Text("action: \(Self.describe(a))").font(.caption2).lineLimit(2) }
             ForEach(Array(d.logs.suffix(30).enumerated()), id: \.offset) { _, l in

@@ -131,7 +131,7 @@ final class FeedModel {
         guard out.count > 1 else { return out }
         for i in stride(from: out.count - 1, to: 0, by: -1) {
             s = s &* 1664525 &+ 1013904223
-            let j = Int(s % UInt32(i + 1))
+            let j = Int(clamping: s % UInt32(clamping: i + 1))
             out.swapAt(i, j)
         }
         return out
@@ -148,7 +148,7 @@ final class FeedModel {
             // The Custom HTML screen's draft in every bubble (Corpus.html): a widget under test in a real list.
             files = [("custom", "custom.html")]
         } else if showcase {
-            let batches = showcaseOrder.enumerated().map { i, g in shuffled(Corpus.files(in: "showcase/\(g)").map { ("showcase/\(g)", $0) }, seed: UInt32(7 + i)) }
+            let batches = showcaseOrder.enumerated().map { i, g in shuffled(Corpus.files(in: "showcase/\(g)").map { ("showcase/\(g)", $0) }, seed: UInt32(clamping: 7 + i)) }
             for i in 0..<(batches.map(\.count).max() ?? 0) { for b in batches where i < b.count { files.append(b[i]) } }
         } else {
             for g in ["compat"] + Corpus.generatedGroups + Corpus.htmlbubblesGroups {
@@ -184,7 +184,7 @@ final class FeedModel {
         let html = Corpus.html(group: g, file: f)
         let t0 = CACurrentMediaTime()
         let factory = DemoRenderer.factory(for: renderer)
-        guard let host = MainWork.shared.measure("host-create", { try? WidgetHost(html: html, theme: DemoTheme.make(dark: theme == "dark"), width: widgetWidth, options: hostOptions, rendererFactory: factory) }) else { return e }
+        guard let host = MainWork.shared.measure("host-create", { return try? WidgetHost(html: html, theme: DemoTheme.make(dark: theme == "dark"), width: widgetWidth, options: hostOptions, rendererFactory: factory) }) else { return e }
         hostsCreated += 1
         if e.createdAt == 0 { e.createdAt = t0 } else { e.recreated += 1 }
         let firstHost = e.recreated == 0
@@ -360,6 +360,11 @@ final class FeedModel {
 
     // MARK: report
 
+    private static func spanMs(_ from: CFTimeInterval?, _ to: CFTimeInterval?) -> Double? {
+        guard let from, let to else { return nil }
+        return ((to - from) * 1000).rounded()
+    }
+
     func report(hitches: [HitchTracker.Phase], memoryStart: Double, memoryPeak: Double, build: String) -> FeedReport {
         let ms = { (t: CFTimeInterval?) -> Double? in t.map { (($0 - self.startedAt) * 1000).rounded() } }
         var rows: [FeedWidgetRow] = []
@@ -369,11 +374,12 @@ final class FeedModel {
             guard let e = entries[m.id], let path = m.path else { continue }
             let created = ms(e.createdAt == 0 ? nil : e.createdAt)
             let displayed = ms(e.displayedAt)
-            let readyMs = (e.rendererReadyAt != nil && e.createdAt > 0) ? ((e.rendererReadyAt! - e.createdAt) * 1000).rounded() : nil
-            let contentMs = (e.firstContentAt != nil && e.createdAt > 0) ? ((e.firstContentAt! - e.createdAt) * 1000).rounded() : nil
-            let loadedMs = (e.loadedAt != nil && e.createdAt > 0) ? ((e.loadedAt! - e.createdAt) * 1000).rounded() : nil
-            let d2cMs = (e.firstContentAt != nil && e.displayedAt != nil) ? ((e.firstContentAt! - e.displayedAt!) * 1000).rounded() : nil
-            let d2lMs = (e.loadedAt != nil && e.displayedAt != nil) ? ((e.loadedAt! - e.displayedAt!) * 1000).rounded() : nil
+            let createdAt = e.createdAt > 0 ? e.createdAt : nil
+            let readyMs = Self.spanMs(createdAt, e.rendererReadyAt)
+            let contentMs = Self.spanMs(createdAt, e.firstContentAt)
+            let loadedMs = Self.spanMs(createdAt, e.loadedAt)
+            let d2cMs = Self.spanMs(e.displayedAt, e.firstContentAt)
+            let d2lMs = Self.spanMs(e.displayedAt, e.loadedAt)
             rows.append(FeedWidgetRow(path: path, createdAt: created ?? -1, displayedAt: displayed, rendererReadyMs: readyMs, firstContentMs: contentMs, loadedMs: loadedMs,
                                       displayToContentMs: d2cMs, displayToLoadedMs: d2lMs, prewarmed: e.prewarmed, dead: e.dead, errors: e.errors, jsMs: e.jsMs.rounded(),
                                       heightJumps: e.heightJumps, cachedHeight: e.cachedHeight.map(Double.init), finalHeight: Double(e.height), recreated: e.recreated, snapshot: e.snapshotOk, heightTrace: e.heightTrace))
