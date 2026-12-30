@@ -120,7 +120,10 @@ final class SharedSchemeHandler: NSObject, WKURLSchemeHandler {
             "X-DNS-Prefetch-Control": "off",
             "Cache-Control": "no-store",
         ]
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
+            return
+        }
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(doc.html)
         urlSchemeTask.didFinish()
@@ -189,6 +192,7 @@ public final class RendererPool {
         let key = ObjectIdentifier(renderer)
         guard resetting[key] == nil else { return }
         resetting[key] = renderer
+        // Sendable: the reference is read on the main thread only, where the pool lives.
         nonisolated(unsafe) weak let weakPool = self
         MainActor.assumeIsolated {
             renderer.prepareForReuse { [weak renderer] success in

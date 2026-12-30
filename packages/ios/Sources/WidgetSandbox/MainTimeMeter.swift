@@ -102,7 +102,7 @@ public final class MainTimeMeter {
             startGrace(now: now, seconds: spent)
         }
         let charged = spent + MainTimeMeter.blockOverhead
-        let index = Int((now / MainTimeMeter.slot).rounded(.down))
+        let index = Int(saturating: (now / MainTimeMeter.slot).rounded(.down))
         let position = ((index % MainTimeMeter.slots) + MainTimeMeter.slots) % MainTimeMeter.slots
         if bucketSlot[position] != index {
             bucketSlot[position] = index
@@ -125,8 +125,8 @@ public final class MainTimeMeter {
 
     /// Main time charged in the last `seconds` (at most 2 s) and the number of slots with any.
     public func usage(over seconds: CFTimeInterval, now: CFTimeInterval) -> (time: CFTimeInterval, slots: Int) {
-        let current = Int((now / MainTimeMeter.slot).rounded(.down))
-        let span = min(MainTimeMeter.slots, Int((seconds / MainTimeMeter.slot).rounded()))
+        let current = Int(saturating: (now / MainTimeMeter.slot).rounded(.down))
+        let span = min(MainTimeMeter.slots, Int(saturating: (seconds / MainTimeMeter.slot).rounded()))
         var time: CFTimeInterval = 0
         var used = 0
         for position in 0..<MainTimeMeter.slots where bucketSlot[position] > current - span && bucketSlot[position] <= current {
@@ -163,7 +163,7 @@ public final class MainTimeMeter {
 
     /// Widget main time across `serviceWindow`.
     public static func serviceUsage(now: CFTimeInterval) -> CFTimeInterval {
-        let current = Int((now / slot).rounded(.down))
+        let current = Int(saturating: (now / slot).rounded(.down))
         var total: CFTimeInterval = 0
         for position in unsafe 0..<serviceSlots.count where unsafe serviceSlotIndex[position] > current - serviceSlots.count && serviceSlotIndex[position] <= current {
             unsafe total += serviceSlots[position]
@@ -174,7 +174,7 @@ public final class MainTimeMeter {
     private nonisolated(unsafe) static var serviceTripped: CFTimeInterval = -.infinity
 
     private static func chargeService(_ seconds: CFTimeInterval, now: CFTimeInterval) {
-        let index = Int((now / slot).rounded(.down))
+        let index = Int(saturating: (now / slot).rounded(.down))
         let position = unsafe ((index % serviceSlots.count) + serviceSlots.count) % serviceSlots.count
         if unsafe serviceSlotIndex[position] != index {
             unsafe serviceSlotIndex[position] = index

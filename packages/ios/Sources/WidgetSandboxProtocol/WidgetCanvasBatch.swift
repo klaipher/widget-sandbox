@@ -52,7 +52,7 @@ public struct WidgetCanvasBatch {
             i += 4
             let start = i
             values.removeAll(keepingCapacity: true)
-            for _ in 0..<Int(argc) {
+            for _ in 0..<Int(saturating: argc) {
                 guard i + 1 < n else {
                     return false
                 }
@@ -65,7 +65,7 @@ public struct WidgetCanvasBatch {
                     guard payload >= 0, payload < Double(strings.count), payload == payload.rounded() else {
                         return false
                     }
-                    values.append(.string(Int(payload)))
+                    values.append(.string(Int(saturating: payload)))
                 case 2:
                     values.append(.gradient(payload))
                 case 3:
@@ -76,8 +76,8 @@ public struct WidgetCanvasBatch {
                     guard payload >= 0, payload == payload.rounded(), Double(n - i) >= payload else {
                         return false
                     }
-                    values.append(.list(i..<(i + Int(payload))))
-                    i += Int(payload)
+                    values.append(.list(i..<(i + Int(saturating: payload))))
+                    i += Int(saturating: payload)
                 case 6:
                     values.append(.null)
                 case 7:
@@ -86,7 +86,7 @@ public struct WidgetCanvasBatch {
                     return false
                 }
             }
-            if !body(Command(kind: Int(kind), name: Int(name), ident: ident, arguments: start..<i), values) {
+            if !body(Command(kind: Int(saturating: kind), name: Int(saturating: name), ident: ident, arguments: start..<i), values) {
                 return false
             }
         }

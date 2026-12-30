@@ -25,7 +25,7 @@ import Foundation
     static var buildMode: String { unsafe String(cString: qjsbox_build_mode()) }
     static var quickJSCommit: String { unsafe String(cString: qjsbox_quickjs_commit()) }
 
-    private var box: OpaquePointer!
+    private var box: OpaquePointer?
     private var functions: [Int32: ([String]) -> HostReturn] = [:]
     private var wordFunctions: [Int32: (Double, Span<Double>, String) -> Void] = [:]
     private var opsFunctions: [Int32: (Span<Int32>, Span<UInt8>) -> Void] = [:]
@@ -71,21 +71,21 @@ import Foundation
     // MARK: host functions
 
     func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) {
-        let magic = Int32(functions.count)
+        let magic = Int32(clamping: functions.count)
         functions[magic] = handler
-        _ = unsafe qjsbox_register(box, name, Int32(QJSBOX_FN_STRINGS), magic, 2)
+        _ = unsafe qjsbox_register(box, name, Int32(clamping: QJSBOX_FN_STRINGS), magic, 2)
     }
 
     func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {
-        let magic = Int32(wordFunctions.count)
+        let magic = Int32(clamping: wordFunctions.count)
         wordFunctions[magic] = handler
-        _ = unsafe qjsbox_register(box, name, Int32(QJSBOX_FN_WORDS), magic, 3)
+        _ = unsafe qjsbox_register(box, name, Int32(clamping: QJSBOX_FN_WORDS), magic, 3)
     }
 
     func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {
-        let magic = Int32(opsFunctions.count)
+        let magic = Int32(clamping: opsFunctions.count)
         opsFunctions[magic] = handler
-        _ = unsafe qjsbox_register(box, name, Int32(QJSBOX_FN_OPS), magic, 2)
+        _ = unsafe qjsbox_register(box, name, Int32(clamping: QJSBOX_FN_OPS), magic, 2)
     }
 
     fileprivate func dispatch(magic: Int32, args: [String]) -> HostReturn { functions[magic]?(args) ?? .undefined }
@@ -181,7 +181,7 @@ import Foundation
             unsafe buf.withMemoryRebound(to: CChar.self) { chars in
                 let pointers: [UnsafePointer<CChar>?] = unsafe ranges.map { range in unsafe chars.baseAddress.map { unsafe $0 + range.0 } }
                 let lengths = ranges.map { $0.1 }
-                return unsafe qjsbox_call(box, captured[name] ?? 0, name, Int32(args.count), pointers, lengths, &result)
+                return unsafe qjsbox_call(box, captured[name] ?? 0, name, Int32(clamping: args.count), pointers, lengths, &result)
             }
         }
         if Int(status) == QJSBOX_NOT_A_FUNCTION { throw QuickJSError.notAFunction(name) }
@@ -217,7 +217,7 @@ private func boxedCall(_ opaque: UnsafeMutableRawPointer?, _ magic: Int32, _ arg
             unsafe strings.append(String(decoding: UnsafeRawBufferPointer(rebasing: bytes[..<end]), as: UTF8.self))
         } else if unsafe Int(a.kind) == QJSBOX_ARG_NUMBER {
             let d = unsafe a.num
-            strings.append(d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : String(d))
+            strings.append(d == d.rounded() && abs(d) < 1e15 ? String(Int64(saturating: d)) : String(d))
         } else {
             strings.append("")
         }

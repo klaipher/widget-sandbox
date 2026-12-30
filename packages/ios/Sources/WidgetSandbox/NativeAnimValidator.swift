@@ -10,22 +10,23 @@ extension NativeValidator {
     static let animComposites: Set<String> = ["replace", "add", "accumulate"]
     static let animIterationComposites: Set<String> = ["replace", "accumulate"]
 
-    private static let animEasingPattern: NSRegularExpression = {
+    private static let animEasingPattern: NSRegularExpression? = {
         let num = "[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
         let space = "[\\t\\n\\f\\r \\u000b\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
         let pattern = "\\A(?:linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|cubic-bezier\\(S*N S*,S*N S*,S*N S*,S*N S*\\)|steps\\(S*[0-9]{1,6}S*(?:,S*(?:start|end|jump-start|jump-end|jump-both|jump-none)S*)?\\)|linear\\((?:[0-9eE.%,+-]|S){1,8192}\\))\\z"
             .replacingOccurrences(of: "N ", with: num)
             .replacingOccurrences(of: "S", with: space)
-        return try! NSRegularExpression(pattern: pattern)
+        return compiledPattern(pattern)
     }()
-    private static let animPropertyPattern = try! NSRegularExpression(pattern: "\\A(?:--[A-Za-z0-9_-]{1,128}|-?[a-z][a-z-]{0,63})\\z")
-    private static let animBlockedPattern = try! NSRegularExpression(pattern: "\\A(?:-webkit-)?(?:animation|transition)(?:-|\\z)")
+    private static let animPropertyPattern = compiledPattern("\\A(?:--[A-Za-z0-9_-]{1,128}|-?[a-z][a-z-]{0,63})\\z")
+    private static let animBlockedPattern = compiledPattern("\\A(?:-webkit-)?(?:animation|transition)(?:-|\\z)")
     /// Keyframe members, not CSS properties (validator.ts `KEYFRAME_MEMBERS`).
     private static let keyframeMembers: Set<String> = ["offset", "easing", "composite", "computed-offset"]
-    private static let cssNamePattern = try! NSRegularExpression(pattern: "\\A[A-Za-z0-9_-]{1,128}\\z")
+    private static let cssNamePattern = compiledPattern("\\A[A-Za-z0-9_-]{1,128}\\z")
 
-    private static func matches(_ re: NSRegularExpression, _ s: String) -> Bool {
-        re.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
+    private static func matches(_ re: NSRegularExpression?, _ s: String) -> Bool {
+        guard let re else { return false }
+        return re.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
     }
 
     static func animEasing(_ v: JSONValue?) -> String? {
@@ -56,7 +57,7 @@ extension NativeValidator {
 
     private func renderedTarget(_ v: JSONValue?) -> Int? {
         guard case .number(let d)? = v, d.isFinite, d == d.rounded(.towardZero), d > Double(Self.documentId), d < Double(Self.maxId) else { return nil }
-        let id = Int(d)
+        let id = Int(saturating: d)
         return renderedTag(id) == nil ? nil : id
     }
 
@@ -86,24 +87,25 @@ extension NativeValidator {
                       Self.isNull(a["startTime"]) || Self.finite(a["startTime"], 1e15) != nil,
                       Self.isNull(a["holdTime"]) || Self.finite(a["holdTime"], 1e12) != nil,
                       let rate = Self.finite(a["playbackRate"], 1000),
-                      case .bool(let cancelled)? = a["cancelled"] else {
+                      case .bool(let cancelled)? = a["cancelled"],
+                      let start = a["startTime"], let hold = a["holdTime"] else {
                     diag("protocol-violation", "rejected css anim record")
                     continue
                 }
                 out.append(Self.object([
                     ("aid", .number(aid)), ("target", .number(Double(target))),
                     ("css", Self.object([("kind", .string(kind)), ("name", .string(name)), ("origin", .number(origin))])),
-                    ("startTime", a["startTime"]!), ("holdTime", a["holdTime"]!), ("playbackRate", .number(rate)), ("cancelled", .bool(cancelled)),
+                    ("startTime", start), ("holdTime", hold), ("playbackRate", .number(rate)), ("cancelled", .bool(cancelled)),
                 ]))
                 continue
             }
             let target = renderedTarget(a["target"])
             var timing: [(String, JSONValue)] = []
-            var record: (keyframes: [JSONValue], composite: String, iterationComposite: String, rate: Double)?
+            var record: (keyframes: [JSONValue], composite: String, iterationComposite: String, rate: Double, start: JSONValue, hold: JSONValue)?
             if let target, case .array(let keyframes)? = a["keyframes"], keyframes.count <= Self.maxAnimKeyframes, case .object(let t)? = a["timing"],
                let duration = Self.finite(t["duration"], Self.maxAnimTime), duration >= 0,
                let delay = Self.finite(t["delay"], Self.maxAnimTime), let endDelay = Self.finite(t["endDelay"], Self.maxAnimTime),
-               Self.isNull(t["iterations"]) || (Self.finite(t["iterations"], 1e9).map { $0 >= 0 } ?? false),
+               Self.isNull(t["iterations"]) || (Self.finite(t["iterations"], 1e9).map { $0 >= 0 } ?? false), let iterations = t["iterations"],
                let iterationStart = Self.finite(t["iterationStart"], 1e9), iterationStart >= 0,
                let direction = Self.string(in: Self.animDirections, t["direction"]), let fill = Self.string(in: Self.animFills, t["fill"]),
                let easing = Self.animEasing(t["easing"]),
@@ -111,13 +113,14 @@ extension NativeValidator {
                Self.isNull(a["startTime"]) || Self.finite(a["startTime"], 1e15) != nil,
                Self.isNull(a["holdTime"]) || Self.finite(a["holdTime"], 1e12) != nil,
                !(Self.isNull(a["startTime"]) && Self.isNull(a["holdTime"])),
+               let start = a["startTime"], let hold = a["holdTime"],
                let rate = Self.finite(a["playbackRate"], 1000) {
                 _ = target
                 timing = [
-                    ("duration", .number(duration)), ("delay", .number(delay)), ("endDelay", .number(endDelay)), ("iterations", t["iterations"]!),
+                    ("duration", .number(duration)), ("delay", .number(delay)), ("endDelay", .number(endDelay)), ("iterations", iterations),
                     ("iterationStart", .number(iterationStart)), ("direction", .string(direction)), ("fill", .string(fill)), ("easing", .string(easing)),
                 ]
-                record = (keyframes, composite, iterationComposite, rate)
+                record = (keyframes, composite, iterationComposite, rate, start, hold)
             }
             guard let target, let r = record else {
                 if target != nil { diag("protocol-violation", "rejected anim record") }
@@ -131,7 +134,7 @@ extension NativeValidator {
                 guard case .object(let frame) = f, let offset = Self.finite(frame["offset"], 1), offset >= last, offset <= 1,
                       let easing = Self.animEasing(frame["easing"]),
                       Self.isNull(frame["composite"]) || Self.string(in: Self.animComposites, frame["composite"]) != nil,
-                      case .object(let values)? = frame["values"] else {
+                      case .object(let values)? = frame["values"], let frameComposite = frame["composite"] else {
                     bad = true
                     break
                 }
@@ -142,10 +145,10 @@ extension NativeValidator {
                 }
                 var clean = JSONObject()
                 for (name, value) in values.entries {
-                    guard case .string(let text) = value, text.utf16.count <= 4096, Self.matches(Self.animPropertyPattern, name), !Self.matches(Self.animBlockedPattern, name), !Self.keyframeMembers.contains(name) else { continue }
+                    guard case .string(let text) = value, text.utf16.count <= 4096, Self.matches(Self.animPropertyPattern, name), Self.animBlockedPattern != nil, !Self.matches(Self.animBlockedPattern, name), !Self.keyframeMembers.contains(name) else { continue }
                     if let v = oracle?.styleProperty(name, text), !v.isEmpty { clean.set(name, .string(v)) }
                 }
-                frames.append(Self.object([("offset", .number(offset)), ("easing", .string(easing)), ("composite", frame["composite"]!), ("values", .object(clean))]))
+                frames.append(Self.object([("offset", .number(offset)), ("easing", .string(easing)), ("composite", frameComposite), ("values", .object(clean))]))
             }
             if bad {
                 diag("protocol-violation", "rejected anim keyframes")
@@ -161,7 +164,7 @@ extension NativeValidator {
             out.append(Self.object([
                 ("aid", .number(aid)), ("target", .number(Double(target))), ("keyframes", .array(frames)), ("timing", Self.object(timing)),
                 ("composite", .string(r.composite)), ("iterationComposite", .string(r.iterationComposite)),
-                ("startTime", a["startTime"]!), ("holdTime", a["holdTime"]!), ("playbackRate", .number(r.rate)),
+                ("startTime", r.start), ("holdTime", r.hold), ("playbackRate", .number(r.rate)),
             ]))
         }
         return .array(out)

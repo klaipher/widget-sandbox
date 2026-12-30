@@ -60,7 +60,7 @@ final class NovaCompiledBundles: Sendable {
     /// (`nova_embed_limits`). An engine is never created without all three: a script that never ends would never be
     /// stopped, and runaway recursion would overflow the thread's stack.
     static var enforcesLimits: Bool {
-        let all = UInt32(NOVA_LIMIT_INTERRUPT) | UInt32(NOVA_LIMIT_HEAP) | UInt32(NOVA_LIMIT_STACK)
+        let all = UInt32(clamping: NOVA_LIMIT_INTERRUPT) | UInt32(clamping: NOVA_LIMIT_HEAP) | UInt32(clamping: NOVA_LIMIT_STACK)
         return nova_embed_limits() & all == all
     }
 
@@ -84,7 +84,7 @@ final class NovaCompiledBundles: Sendable {
         case ops((Span<Int32>, Span<UInt8>) -> Void)
     }
 
-    private var engine: OpaquePointer!
+    private var engine: OpaquePointer?
     private var handlers: [Handler] = []
 
     // Read by the interrupt callback, which the engine polls every 4096 instructions, inside a call on this thread.
@@ -125,7 +125,7 @@ final class NovaCompiledBundles: Sendable {
     // MARK: host functions
 
     private func register(_ name: String, length: UInt32, mode: Int32, _ handler: Handler) {
-        let id = UInt32(handlers.count)
+        let id = UInt32(clamping: handlers.count)
         handlers.append(handler)
         var name = name
         var result = unsafe nova_result()
@@ -134,15 +134,15 @@ final class NovaCompiledBundles: Sendable {
     }
 
     func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) {
-        register(name, length: 2, mode: Int32(NOVA_ARGS_VALUES), .strings(handler))
+        register(name, length: 2, mode: Int32(clamping: NOVA_ARGS_VALUES), .strings(handler))
     }
 
     func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {
-        register(name, length: 3, mode: Int32(NOVA_ARGS_VALUES_AND_BYTES), .words(handler))
+        register(name, length: 3, mode: Int32(clamping: NOVA_ARGS_VALUES_AND_BYTES), .words(handler))
     }
 
     func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {
-        register(name, length: 2, mode: Int32(NOVA_ARGS_VALUES_AND_BYTES), .ops(handler))
+        register(name, length: 2, mode: Int32(clamping: NOVA_ARGS_VALUES_AND_BYTES), .ops(handler))
     }
 
     /// What hostTrampoline builds for the native engine: strings up to their first NUL, numbers formatted, the rest
@@ -179,7 +179,7 @@ final class NovaCompiledBundles: Sendable {
             return unsafe String(decoding: UnsafeBufferPointer(rebasing: buffer[..<end]), as: UTF8.self)
         case NOVA_VALUE_NUMBER:
             let d = unsafe arg.number
-            return d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : String(d)
+            return d == d.rounded() && abs(d) < 1e15 ? String(Int64(saturating: d)) : String(d)
         default:
             return ""
         }
@@ -343,7 +343,7 @@ private func novaHostCall(_ opaque: UnsafeMutableRawPointer?, _ id: UInt32, _ ar
 /// Seconds east of UTC at that instant in the user's time zone, daylight saving time included: what QuickJS reads from
 /// localtime_r, and the box from its `tz_offset` import.
 private func novaTimeZoneOffset(_ opaque: UnsafeMutableRawPointer?, _ unixSeconds: Int64) -> Int32 {
-    Int32(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(unixSeconds))))
+    Int32(clamping: TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(unixSeconds))))
 }
 
 private func novaInterrupt(_ opaque: UnsafeMutableRawPointer?) -> Bool {

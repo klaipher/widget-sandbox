@@ -142,7 +142,7 @@ enum CSSValueCanon {
             """
         func code(_ part: Substring) -> Int {
             if let type = Int(part) { return type << 1 }
-            return Int(min(part.utf8.first!, 128)) << 7
+            return Int(min(part.utf8.first ?? 0, 128)) << 7
         }
         var set = Set<Int>()
         for pair in table.split(whereSeparator: { $0 == " " || $0 == "\n" }) {

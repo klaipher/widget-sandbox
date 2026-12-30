@@ -41,7 +41,7 @@ public struct CpuBudget {
     public static func queryLimitReason(_ hit: String, kind: String) -> String {
         hit == "count"
             ? "Layout query limit exceeded: more than \(queryLimit) layout queries in one \(kind) task"
-            : "Layout query limit exceeded: host queries blocked the renderer for more than \(Int(queryBudgetMs)) ms in one \(kind) task"
+            : "Layout query limit exceeded: host queries blocked the renderer for more than \(Int(saturating: queryBudgetMs)) ms in one \(kind) task"
     }
 
     /// Modelled main-thread cost of one op the glue forwards to the validator, and of one canvas command in it.
@@ -78,7 +78,7 @@ public struct CpuBudget {
         self.init(cpuLimitMs: config.cpuLimitMs, cpuQuotaMs: config.cpuQuotaMs, cpuQuotaWindowMs: config.cpuQuotaWindowMs, cpuKillAfterMs: config.cpuKillAfterMs)
     }
 
-    private func bucketIndex(_ now: Double) -> Int { Int(floor(now / bucketMs)) }
+    private func bucketIndex(_ now: Double) -> Int { Int(saturating: floor(now / bucketMs)) }
     private func oldestStart(_ now: Double) -> Double { Double(bucketIndex(now) - CpuBudget.buckets + 1) * bucketMs }
 
     /// Bucket `b`'s slot, emptied when it still holds an older bucket.

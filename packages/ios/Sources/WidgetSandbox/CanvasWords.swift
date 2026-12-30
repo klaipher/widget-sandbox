@@ -12,7 +12,7 @@ enum CanvasWords {
         guard words.count >= 1, words.count <= maxWords, joined.utf8.count <= maxStringBytes else { return nil }
         let m = words[words.count - 1]
         guard m >= 0, m <= Double(min(maxStrings, words.count - 1)), m == m.rounded() else { return nil }
-        let count = Int(m)
+        let count = Int(saturating: m)
         let commandWords = words.count - 1 - count
         var strings: [String] = []
         strings.reserveCapacity(count)
@@ -25,7 +25,7 @@ enum CanvasWords {
             for k in 0..<count {
                 let length = words[commandWords + k]
                 guard length >= 0, length == length.rounded(), Double(b.count - at) >= length else { return false }
-                let end = at + Int(length)
+                let end = at + Int(saturating: length)
                 strings.append(String(utf8: b.extracting(at..<end)))
                 at = end
             }
@@ -39,7 +39,7 @@ enum CanvasWords {
         for k in 0..<count {
             let length = words[commandWords + k]
             guard length >= 0, length == length.rounded(), Double(units.count - at) >= length else { return nil }
-            let end = at + Int(length)
+            let end = at + Int(saturating: length)
             strings.append(String(decoding: units[at..<end], as: UTF16.self))
             at = end
         }
@@ -161,7 +161,7 @@ enum CanvasWords {
             let kind = w[i], name = w[i + 1], argc = w[i + 3]
             guard kind >= 0, kind < 7, kind == kind.rounded(), name >= -1, name < strings, name == name.rounded(), argc >= 0, argc <= 64, argc == argc.rounded() else { return nil }
             i += 4
-            for _ in 0..<Int(argc) {
+            for _ in 0..<Int(saturating: argc) {
                 guard i + 1 < n else { return nil }
                 let tag = w[i], payload = w[i + 1]
                 i += 2
@@ -172,7 +172,7 @@ enum CanvasWords {
                     guard payload >= 0, payload < strings, payload == payload.rounded() else { return nil }
                 case 5:
                     guard payload >= 0, payload == payload.rounded(), Double(n - i) >= payload else { return nil }
-                    i += Int(payload)
+                    i += Int(saturating: payload)
                 default:
                     return nil
                 }
@@ -198,13 +198,13 @@ enum CanvasWords {
             guard argc >= 0, argc <= 64, argc == argc.rounded() else { return out }
             i += 4
             let first = i
-            for _ in 0..<Int(argc) {
+            for _ in 0..<Int(saturating: argc) {
                 guard i + 1 < n else { return out }
                 let tag = w[i], payload = w[i + 1]
                 i += 2
                 if tag == 5 {
                     guard payload >= 0, payload == payload.rounded(), Double(n - i) >= payload else { return out }
-                    i += Int(payload)
+                    i += Int(saturating: payload)
                 }
             }
             if kind == 2, argc >= 2, argc <= 15, w[first] == 0, w[first + 2] == 0 {

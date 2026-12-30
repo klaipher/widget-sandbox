@@ -44,8 +44,9 @@ struct JSONObject {
         }
         keys.append(key)
         values.append(value)
-        if index != nil {
-            index![key] = keys.count - 1
+        if let count = index?.count {
+            index?.updateValue(keys.count - 1, forKey: key)
+            assert(index?.count == count + 1)
         } else if keys.count > 16 {
             var map: [String: Int] = [:]
             for (i, k) in keys.enumerated() { map[k] = i }
@@ -169,9 +170,9 @@ enum JSONText {
                 let c = b[i + k]
                 let d: UInt16
                 switch c {
-                case 0x30...0x39: d = UInt16(c - 0x30)
-                case 0x41...0x46: d = UInt16(c - 0x41 + 10)
-                case 0x61...0x66: d = UInt16(c - 0x61 + 10)
+                case 0x30...0x39: d = UInt16(clamping: c - 0x30)
+                case 0x41...0x46: d = UInt16(clamping: c - 0x41 + 10)
+                case 0x61...0x66: d = UInt16(clamping: c - 0x61 + 10)
                 default: return nil
                 }
                 v = v << 4 | d
@@ -216,13 +217,13 @@ enum JSONText {
                         if b.count - i >= 6, b[i] == 0x5c, b[i + 1] == 0x75 {
                             i += 2
                             if let low = hex4(), low >= 0xdc00, low < 0xe000 {
-                                scalar = 0x10000 + (UInt32(u - 0xd800) << 10) + UInt32(low - 0xdc00)
+                                scalar = 0x10000 + (UInt32(clamping: u - 0xd800) << 10) + UInt32(clamping: low - 0xdc00)
                             } else {
                                 i = save
                             }
                         }
                     } else if u < 0xdc00 || u >= 0xe000 {
-                        scalar = UInt32(u)
+                        scalar = UInt32(clamping: u)
                     }
                     appendScalar(scalar, to: &out)
                 default:
@@ -235,13 +236,13 @@ enum JSONText {
 
     static func appendScalar(_ v: UInt32, to out: inout [UInt8]) {
         if v < 0x80 {
-            out.append(UInt8(v))
+            out.append(UInt8(clamping: v))
         } else if v < 0x800 {
-            out.append(UInt8(0xc0 | v >> 6)); out.append(UInt8(0x80 | v & 0x3f))
+            out.append(UInt8(clamping: 0xc0 | v >> 6)); out.append(UInt8(clamping: 0x80 | v & 0x3f))
         } else if v < 0x10000 {
-            out.append(UInt8(0xe0 | v >> 12)); out.append(UInt8(0x80 | v >> 6 & 0x3f)); out.append(UInt8(0x80 | v & 0x3f))
+            out.append(UInt8(clamping: 0xe0 | v >> 12)); out.append(UInt8(clamping: 0x80 | v >> 6 & 0x3f)); out.append(UInt8(clamping: 0x80 | v & 0x3f))
         } else {
-            out.append(UInt8(0xf0 | v >> 18)); out.append(UInt8(0x80 | v >> 12 & 0x3f)); out.append(UInt8(0x80 | v >> 6 & 0x3f)); out.append(UInt8(0x80 | v & 0x3f))
+            out.append(UInt8(clamping: 0xf0 | v >> 18)); out.append(UInt8(clamping: 0x80 | v >> 12 & 0x3f)); out.append(UInt8(clamping: 0x80 | v >> 6 & 0x3f)); out.append(UInt8(clamping: 0x80 | v & 0x3f))
         }
     }
 
@@ -251,9 +252,9 @@ enum JSONText {
         var v: UInt64 = 0
         for c in u {
             guard c >= 0x30, c <= 0x39 else { return nil }
-            v = v * 10 + UInt64(c - 0x30)
+            v = v * 10 + UInt64(clamping: c - 0x30)
         }
-        return v <= 4_294_967_294 ? UInt32(v) : nil
+        return v <= 4_294_967_294 ? UInt32(clamping: v) : nil
     }
 
     static func propertyOrder(_ keys: [String]) -> [Int] {

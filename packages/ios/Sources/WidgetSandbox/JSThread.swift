@@ -22,6 +22,7 @@ public final class JSThread: Sendable {
     private nonisolated(unsafe) let thread: Thread
     private let state = State()
 
+    // Sendable: `shared` is behind its lock, `stopped` is read and written on the thread only.
     private final class State: @unchecked Sendable {
         struct Shared {
             var runLoop: CFRunLoop?
@@ -35,7 +36,7 @@ public final class JSThread: Sendable {
         func enter() {
             // A port keeps the run loop alive while there is nothing scheduled.
             RunLoop.current.add(Port(), forMode: .default)
-            let loop = CFRunLoopGetCurrent()!
+            guard let loop = CFRunLoopGetCurrent() else { return }
             shared.withLock { $0.runLoop = loop }
             runEarly()
             if !stopped { CFRunLoopRun() }
@@ -100,10 +101,11 @@ public final class JSThread: Sendable {
     public func sync<T>(_ block: @escaping () -> T) -> T {
         if isCurrent { return block() }
         let done = DispatchSemaphore(value: 0)
-        var result: T?
-        async { result = block(); done.signal() }
+        let result = Guarded<T?>(nil)
+        async { let value = block(); result.withLock { $0 = value }; done.signal() }
         done.wait()
-        return result!
+        // The block ran before the signal, so there is a value: run it here only if that is ever not so.
+        return result.withLock { $0 } ?? block()
     }
 
     /// `@unchecked`: `cancelled` is atomic; the timer is the thread's, and the owner is set before the handle is handed out.

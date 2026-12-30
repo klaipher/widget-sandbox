@@ -72,7 +72,7 @@ import Foundation
 
     /// Exposes `name(...)` to the sandbox. Arguments arrive as strings (numbers are formatted).
     public func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) {
-        let magic = Int32(functions.count)
+        let magic = Int32(clamping: functions.count)
         functions[magic] = handler
         let fn = unsafe qjs_new_cfunction_magic(context, hostTrampoline, name, 2, magic)
         _ = unsafe qjs_set_global_prop(context, name, fn) // takes ownership of fn
@@ -126,11 +126,12 @@ import Foundation
         enterJS()
         var bytes = Array(code.utf8)
         bytes.append(0)
-        let v = bytes.withUnsafeBufferPointer { buf in
-            unsafe buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+        let evaluated = bytes.withUnsafeBufferPointer { buf in
+            unsafe buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
                 unsafe qjs_eval(context, ptr, buf.count - 1, filename, asModule)
             }
         }
+        guard let v = unsafe evaluated else { throw QuickJSError.engineFault("there is no source to run") }
         if unsafe qjs_is_exception(v) { throw takeException() }
         return unsafe readResult(v)
     }
@@ -159,7 +160,7 @@ import Foundation
         bytes.append(0)
         var len = 0
         let blob = bytes.withUnsafeBufferPointer { buf in
-            unsafe buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { unsafe qjs_compile_bytecode(context, $0, buf.count - 1, filename, &len) }
+            unsafe buf.baseAddress?.withMemoryRebound(to: CChar.self, capacity: buf.count) { unsafe qjs_compile_bytecode(context, $0, buf.count - 1, filename, &len) } ?? nil
         }
         guard let blob = unsafe blob else { throw takeException() }
         defer { unsafe qjs_free_bytecode(context, blob) }
@@ -170,7 +171,7 @@ import Foundation
 
     /// `name(number, words: Float64Array, text)`: the words are only valid during the call.
     public func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {
-        let magic = Int32(wordFunctions.count)
+        let magic = Int32(clamping: wordFunctions.count)
         wordFunctions[magic] = handler
         let fn = unsafe qjs_new_cfunction_magic(context, wordsTrampoline, name, 3, magic)
         _ = unsafe qjs_set_global_prop(context, name, fn)
@@ -180,7 +181,7 @@ import Foundation
 
     /// `name(words: Int32Array, strings: string)`: the words and the string's UTF-8 are only valid during the call.
     public func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {
-        let magic = Int32(opsFunctions.count)
+        let magic = Int32(clamping: opsFunctions.count)
         opsFunctions[magic] = handler
         let fn = unsafe qjs_new_cfunction_magic(context, opsTrampoline, name, 2, magic)
         _ = unsafe qjs_set_global_prop(context, name, fn)
@@ -221,7 +222,7 @@ import Foundation
             return arg.withUTF8 { b in unsafe b.withMemoryRebound(to: CChar.self) { unsafe qjs_new_string_len(context, $0.baseAddress, $0.count) } }
         }
         defer { for unsafe v in unsafe argv { unsafe qjs_free_value(context, v) } }
-        let r = argv.withUnsafeMutableBufferPointer { buf in unsafe qjs_call(context, fn, Int32(buf.count), buf.baseAddress) }
+        let r = argv.withUnsafeMutableBufferPointer { buf in unsafe qjs_call(context, fn, Int32(clamping: buf.count), buf.baseAddress) }
         if unsafe qjs_is_exception(r) { throw takeException() }
         return unsafe readResult(r)
     }
@@ -233,7 +234,7 @@ import Foundation
     /// `name(op, ...)` for a side channel (Widget3DChannel): numbers, the op string (at most 32 bytes, first argument
     /// only) and typed arrays borrowed for the call; at most `Widget3DChannel.maxArguments` arguments.
     func registerSideChannelFunction(_ name: String, _ handler: @escaping ([Widget3DArgument]) -> HostReturn) -> Bool {
-        let magic = Int32(sideChannelFunctions.count)
+        let magic = Int32(clamping: sideChannelFunctions.count)
         sideChannelFunctions[magic] = handler
         let fn = unsafe qjs_new_cfunction_magic(context, sideChannelTrampoline, name, 8, magic)
         _ = unsafe qjs_set_global_prop(context, name, fn)
@@ -271,7 +272,7 @@ private func hostTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: I
             unsafe qjs_free_cstring(ctxPtr, c)
         } else if unsafe qjs_is_number(v) {
             let d = unsafe qjs_to_float64(ctxPtr, v)
-            args.append(d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : String(d))
+            args.append(d == d.rounded() && abs(d) < 1e15 ? String(Int64(saturating: d)) : String(d))
         } else {
             args.append("")
         }
@@ -285,7 +286,7 @@ private func wordsTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: 
     guard unsafe qjs_is_number(argv[0]), unsafe qjs_is_string(argv[2]) else { return unsafe qjs_undefined() }
     var pointer: UnsafeMutablePointer<UInt8>?
     var length = 0
-    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[1], &pointer, &length) == Int32(JS_TYPED_ARRAY_FLOAT64.rawValue), let pointer = unsafe pointer, length % 8 == 0 else { return unsafe qjs_undefined() }
+    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[1], &pointer, &length) == Int32(clamping: JS_TYPED_ARRAY_FLOAT64.rawValue), let pointer = unsafe pointer, length % 8 == 0 else { return unsafe qjs_undefined() }
     var count = 0
     guard let c = unsafe JS_ToCStringLen2(ctxPtr, &count, argv[2], false) else { return unsafe qjs_undefined() }
     let text = unsafe String(decoding: UnsafeRawBufferPointer(start: c, count: count), as: UTF8.self)
@@ -302,7 +303,7 @@ private func opsTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: In
     let ctx = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
     var pointer: UnsafeMutablePointer<UInt8>?
     var length = 0
-    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[0], &pointer, &length) == Int32(JS_TYPED_ARRAY_INT32.rawValue), let pointer = unsafe pointer, length % 4 == 0 else { return unsafe qjs_undefined() }
+    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[0], &pointer, &length) == Int32(clamping: JS_TYPED_ARRAY_INT32.rawValue), let pointer = unsafe pointer, length % 4 == 0 else { return unsafe qjs_undefined() }
     var count = 0
     guard let c = unsafe JS_ToCStringLen2(ctxPtr, &count, argv[1], false) else { return unsafe qjs_undefined() }
     defer { unsafe JS_FreeCString(ctxPtr, c) }
@@ -338,7 +339,7 @@ private func sideChannelTrampoline(_ ctx: OpaquePointer?, _ this: JSValue, _ arg
             var length = 0
             let type = unsafe qjs_typed_array_bytes(ctx, value, &pointer, &length)
             if type >= 0, let pointer = unsafe pointer {
-                let kind: Widget3DBytes.Kind = type == Int32(JS_TYPED_ARRAY_FLOAT32.rawValue) ? .float32 : type == Int32(JS_TYPED_ARRAY_UINT16.rawValue) ? .uint16 : type == Int32(JS_TYPED_ARRAY_UINT32.rawValue) ? .uint32 : .other
+                let kind: Widget3DBytes.Kind = type == Int32(clamping: JS_TYPED_ARRAY_FLOAT32.rawValue) ? .float32 : type == Int32(clamping: JS_TYPED_ARRAY_UINT16.rawValue) ? .uint16 : type == Int32(clamping: JS_TYPED_ARRAY_UINT32.rawValue) ? .uint32 : .other
                 unsafe args.append(.bytes(Widget3DBytes(borrowedPointer: UnsafeRawPointer(pointer), length: length, kind: kind)))
             } else {
                 if type < 0, let pending = unsafe qjs_take_exception_description(ctx) { unsafe free(pending) }

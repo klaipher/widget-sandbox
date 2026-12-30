@@ -2,7 +2,7 @@ public import Foundation
 import CoreGraphics
 import QuartzCore
 
-/// `@unchecked`: everything that changes is behind `state`; `host` runs on its executor until the one `adopt` takes it.
+// Sendable: everything that changes is behind `state`; `host` runs on its executor until the one `adopt` takes it.
 public final class WidgetPrepared: @unchecked Sendable {
     public let host: WidgetHost
     public let width: CGFloat

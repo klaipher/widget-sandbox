@@ -110,24 +110,24 @@ struct NativeValidatorTables {
         }
         for item in methods {
             guard let p = item.array, p.count == 2, let name = p[0].string, let n = p[1].number else { return nil }
-            self.methods[name] = Int(n)
+            self.methods[name] = Int(saturating: n)
         }
         let numbers = limits.compactMap { $0.number }
         guard numbers.count == 6 else { return nil }
-        maxNodes = Int(numbers[0])
-        maxText = Int(numbers[1])
-        maxAttr = Int(numbers[2])
-        maxOps = Int(numbers[3])
-        maxCanvasCommands = Int(numbers[4])
-        limbo = Int(numbers[5])
-        complexTextBudget = Int(root["complexTextBudget"]?.number ?? 0)
-        textBudget = Int(root["textBudget"]?.number ?? 0)
-        maxDocumentNodes = Int(root["documentNodes"]?.number ?? 0)
-        maxNestingDepth = Int(root["nestingDepth"]?.number ?? 0)
-        maxCssRules = Int(root["cssRules"]?.number ?? 0)
-        maxKeyframes = Int(root["keyframes"]?.number ?? 0)
-        maxLiveAnims = Int(root["liveAnims"]?.number ?? 1024)
-        maxCanvasPixels = Int(root["canvasPixels"]?.number ?? 0)
+        maxNodes = Int(saturating: numbers[0])
+        maxText = Int(saturating: numbers[1])
+        maxAttr = Int(saturating: numbers[2])
+        maxOps = Int(saturating: numbers[3])
+        maxCanvasCommands = Int(saturating: numbers[4])
+        limbo = Int(saturating: numbers[5])
+        complexTextBudget = Int(saturating: root["complexTextBudget"]?.number ?? 0)
+        textBudget = Int(saturating: root["textBudget"]?.number ?? 0)
+        maxDocumentNodes = Int(saturating: root["documentNodes"]?.number ?? 0)
+        maxNestingDepth = Int(saturating: root["nestingDepth"]?.number ?? 0)
+        maxCssRules = Int(saturating: root["cssRules"]?.number ?? 0)
+        maxKeyframes = Int(saturating: root["keyframes"]?.number ?? 0)
+        maxLiveAnims = Int(saturating: root["liveAnims"]?.number ?? 1024)
+        maxCanvasPixels = Int(saturating: root["canvasPixels"]?.number ?? 0)
         if case .bool(let on)? = root["stop"] { stop = on }
         if let names = strings("textAttrs") { textAttributes = Set(names) }
         if let prefixes = strings("textAttrPrefixes") { textAttributePrefixes = prefixes }
@@ -239,7 +239,7 @@ final class NativeValidator {
 
     private func isId(_ v: JSONValue?) -> Int? {
         guard case .number(let d)? = v, d.isFinite, d == d.rounded(.towardZero), d > Double(Self.documentId), d < Double(Self.maxId) else { return nil }
-        return Int(d)
+        return Int(saturating: d)
     }
 
     private func isStr(_ v: JSONValue?, _ max: Int) -> String? {
@@ -782,7 +782,7 @@ final class NativeValidator {
 
     private static func isTagName(_ s: String) -> Bool {
         return s.withSpan { b in
-            guard b.count > 0, isLetter(b[0]) else { return false }
+            guard !b.isEmpty, isLetter(b[0]) else { return false }
             for k in 1..<b.count where !(isWord(b[k]) || b[k] == 0x2e || b[k] == 0x2d) { return false }
             return true
         }
@@ -790,7 +790,7 @@ final class NativeValidator {
 
     private static func isAttrName(_ s: String) -> Bool {
         return s.withSpan { b in
-            guard b.count > 0, isLetter(b[0]) || b[0] == 0x5f else { return false }
+            guard !b.isEmpty, isLetter(b[0]) || b[0] == 0x5f else { return false }
             for k in 1..<b.count where !(isWord(b[k]) || b[k] == 0x2e || b[k] == 0x3a || b[k] == 0x2d) { return false }
             return true
         }
@@ -932,7 +932,7 @@ final class NativeValidator {
     }
 
     private func overChurn() -> Bool {
-        diag("text-churn", "text changes over \(Int(Self.complexChurnPerSecond)) units per second")
+        diag("text-churn", "text changes over \(Int(saturating: Self.complexChurnPerSecond)) units per second")
         return false
     }
 
@@ -1678,8 +1678,10 @@ extension URLPolicy {
                     return to <= start + text.count
                 }
             }
-            if decoder == nil { decoder = BodyDecoder(body, base64: base64) }
-            guard let decoded = decoder!.upTo(to) else {
+            let whole = decoder ?? BodyDecoder(body, base64: base64)
+            let bytes = whole.upTo(to)
+            decoder = whole
+            guard let decoded = bytes else {
                 failed = true
                 return false
             }
@@ -1785,7 +1787,7 @@ extension URLPolicy {
             default: v = -1
             }
             if v < 0 { break }
-            acc = acc << 6 | UInt32(v)
+            acc = acc << 6 | UInt32(clamping: v)
             seen += 1
             if seen == 4 {
                 out.append(UInt8(truncatingIfNeeded: acc >> 16))

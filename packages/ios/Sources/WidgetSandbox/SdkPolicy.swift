@@ -198,14 +198,14 @@ public enum SdkPolicy {
             if c < 0x80 {
                 guard urlASCII.contains(c) else { return nil }
                 if c == 0x25, !(i + 2 < u.count && isHex(u[i + 1]) && isHex(u[i + 2])) { return nil } // %
-                rest.append(UInt8(c))
+                rest.append(UInt8(clamping: c))
                 i += 1
                 continue
             }
-            var cp = UInt32(c)
+            var cp = UInt32(clamping: c)
             if c >= 0xD800, c <= 0xDBFF, i + 1 < u.count, u[i + 1] & 0xFC00 == 0xDC00 {
                 i += 1
-                cp = 0x10000 + ((UInt32(c) - 0xD800) << 10) + (UInt32(u[i]) - 0xDC00)
+                cp = 0x10000 + ((UInt32(clamping: c) - 0xD800) << 10) + (UInt32(clamping: u[i]) - 0xDC00)
             } else if c >= 0xD800, c <= 0xDFFF {
                 return nil
             }
@@ -686,7 +686,7 @@ public enum SdkPolicy {
             if allowed, !touching, !(series.map { now - $0 < SdkPolicy.hapticSeriesMs } ?? false) {
                 // A new series: after a touch at any time (one per touch), else 10 s after the last one began.
                 let touchedSince = lifted.map { lifted in series.map { lifted > $0 } ?? true } ?? false
-                if series == nil || touchedSince || now - series! >= SdkPolicy.hapticSeriesGapMs { series = now } else { allowed = false }
+                if touchedSince || series.map({ now - $0 >= SdkPolicy.hapticSeriesGapMs }) ?? true { series = now } else { allowed = false }
             }
             if allowed, tokens >= 1 {
                 tokens -= 1
