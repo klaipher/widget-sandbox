@@ -34,6 +34,14 @@ overriding the clock format. The package still supports macOS 10.13 through 12, 
 - Where: `packages/ios/Sources/WidgetSandbox`.
 - Upstream: no.
 
+### Swift 6 language mode, strict memory safety and `Span`
+- What: the Swift targets build in the Swift 6 language mode with strict memory safety as an error (`Lifetimes` feature
+  for the `~Escapable` scanners; in a local checkout `-disable-dynamic-actor-isolation`). Parsers of widget output take
+  `Span`; `QuickJSEngine`'s words and ops handlers receive `Span<Double>`, `Span<Int32>` and `Span<UInt8>`; locks are
+  `Mutex` / `Atomic`. Two files are new: `SpanBytes.swift`, `Guarded.swift`.
+- Where: `Package.swift`, `packages/ios/Sources`, `packages/ios/Tests/WidgetSandboxTests`.
+- Upstream: no. When merging, port upstream's parser changes onto the `Span` versions.
+
 ## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
 
 Owner rule of 2026-12-07: always take upstream, port ours on top, and the widget-sandbox fork must let both upstream lines

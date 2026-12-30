@@ -4,6 +4,17 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- **Swift 6 language mode and strict memory safety as an error** for the Swift targets of the package (2026-12-30; the
+  tools version is 6.2). The parsers of what a widget sends (canvas, element and style batches, JSON, binary ops, icon
+  stand-ins, the validator's name checks) read through `Span`, so every index is checked in release builds too; the engine
+  handlers pass `Span`s. Shared state sits behind `Mutex` (`Guarded`) or `Atomic`; public API stays callable as before.
+  - Fixed on the way: a `JSThread` timer's cancelled flag was written from any thread and read on the JS thread without
+    synchronisation; `EnginePool` and `ValidatorPool` read their settings off the main thread while it wrote them.
+  - `WKNavigationDelegate` / `WKUIDelegate` methods carry the SDK's `@MainActor @Sendable` handler types: in the Swift 6
+    mode the old signatures only nearly match and WebKit would not call them.
+  - Checked: old and new parsers give the same results on 2 million mutated inputs; the test target type-checks. Parser
+    times measured on the host (release): equal or faster, except canvas word decoding (+4 to 6 %, about 0.2 µs a batch)
+    and the validator's name checks (under 1 ns a name).
 - `WidgetParseProbe.swift` (debug builds): the observer says it is read and written under its lock, so the file builds in the
   Swift 6 language mode (2026-12-29). No change in behaviour.
 - `PluralRules.swift`: the one `NSDecimalRound` call says `unsafe`; Nanogram for iOS builds this file with strict memory safety
