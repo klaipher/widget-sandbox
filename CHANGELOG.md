@@ -14,9 +14,12 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
     mode the old signatures only nearly match and WebKit would not call them.
   - Follow-up: the UIKit branches of `WidgetHost` and `WidgetShellPool` carry the marks too (two uses failed an iOS build
     under strict memory safety), and `WidgetShellPool.taken` / `misses` are public again.
+  - `Span.isASCII` is one checked loop the compiler vectorizes (the first form stopped early and was not); binary op
+    decoding uses it in place of its own 8-byte pointer scan. Word sets compare the first byte before the rest; canvas
+    command kinds are compared as bytes, without a `String`.
   - Checked: old and new parsers give the same results on 2 million mutated inputs; the test target type-checks. Parser
-    times measured on the host (release): equal or faster, except canvas word decoding (+4 to 6 %, about 0.2 µs a batch)
-    and the validator's name checks (under 1 ns a name).
+    times against the pointer versions (release, host, cycles): JSON -15 %, canvas batches -13 %, style batches -2 %,
+    canvas words -1 to -3 %, binary op decoding +2 to +4 % (+0.5 % for the whole validation of a binary batch).
 - `WidgetParseProbe.swift` (debug builds): the observer says it is read and written under its lock, so the file builds in the
   Swift 6 language mode (2026-12-29). No change in behaviour.
 - `PluralRules.swift`: the one `NSDecimalRound` call says `unsafe`; Nanogram for iOS builds this file with strict memory safety

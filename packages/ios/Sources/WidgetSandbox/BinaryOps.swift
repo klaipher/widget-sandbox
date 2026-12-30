@@ -140,16 +140,7 @@ enum BinaryOps {
 
     static func decode(words w: Span<Int32>, bytes b: Span<UInt8>, table: BinaryInternTable, icons: IconExpansion? = nil) -> Result<Decoded, Failure> {
         guard w.count >= 2, w.count <= maxWords, b.count <= maxStringBytes, w[0] == magic, w[1] >= 0 else { return .failure(.header) }
-        var ascii = true
-        do {
-            var k = 0
-            while k + 8 <= b.count {
-                if unsafe b.bytes.unsafeLoadUnaligned(fromByteOffset: k, as: UInt64.self) & 0x8080_8080_8080_8080 != 0 { ascii = false; break }
-                k += 8
-            }
-            if ascii { while k < b.count { if b[k] >= 0x80 { ascii = false; break }; k += 1 } }
-        }
-        var strings = Strings(ascii: ascii)
+        var strings = Strings(ascii: b.isASCII)
         var interned = table.strings
         var added: [BinaryString] = []
         var reset = false
@@ -160,12 +151,13 @@ enum BinaryOps {
         var count = 0
         let iconExpansion = b.count >= 5 && IconExpansion.mayContainIcon(bytes: b) ? icons : nil
 
-        func word() throws -> Int32 {
+        @inline(__always) func word() throws -> Int32 {
             guard i < w.count else { throw Failure.truncated }
             defer { i += 1 }
             return w[i]
         }
-        func inline(_ units: Int32) throws -> BinaryString {
+        // Out of line: inlined at its two callers the decode ran 10% slower.
+        @inline(never) func inline(_ units: Int32) throws -> BinaryString {
             guard units >= 0, let (range, n) = strings.take(Int(units), in: b) else { throw Failure.string }
             return BinaryString(s: String(utf8: b.extracting(range)), units: n)
         }

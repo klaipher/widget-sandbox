@@ -35,9 +35,11 @@ extension Span where Element == UInt8 {
         }
     }
 
-    /// No byte past 0x7f (a loop the compiler vectorizes, which a bounds-checked one is not).
+    /// No byte past 0x7f. Every byte is read (no early exit), which is what lets the compiler vectorize the checked loop.
     @inline(__always) var isASCII: Bool {
-        withUnsafeBufferPointer { unsafe !$0.contains { $0 >= 0x80 } }
+        var all: UInt8 = 0
+        for k in indices { all |= self[k] }
+        return all < 0x80
     }
 
     /// `literal` at `offset` (a fixed piece of JSON).

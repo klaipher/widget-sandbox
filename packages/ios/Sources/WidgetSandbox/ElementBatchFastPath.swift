@@ -129,8 +129,8 @@ enum CSSValueCanon {
         """.split(separator: " ").map { Array($0.utf8) }
 
     @inline(__always) private static func isUnit(_ b: Span<UInt8>, _ start: Int, _ end: Int) -> Bool {
-        let n = end - start
-        return units.contains { u in u.count == n && (0..<n).allSatisfy { b[start + $0] | 0x20 == u[$0] } }
+        let unit = b.extracting(start..<end)
+        return units.contains { u in u.count == unit.count && unit.indices.allSatisfy { unit[$0] | 0x20 == u[$0] } }
     }
 
     private static let safePairs: Set<Int> = {

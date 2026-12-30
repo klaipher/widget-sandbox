@@ -24,26 +24,12 @@ enum CanvasBatchFastPath {
         direction globalAlpha imageSmoothingEnabled imageSmoothingQuality
         """)
 
-    /// The command kinds of the encoded canvas list.
-    private static func commandKind(_ name: Span<UInt8>) -> String? {
+    /// A command's kind, by its bytes ("gs" is "g" << 8 | "s"); 0 for a longer or empty name.
+    private static func commandKind(_ name: Span<UInt8>) -> UInt16 {
         switch name.count {
-        case 1:
-            switch name[0] {
-            case UInt8(ascii: "c"): return "c"
-            case UInt8(ascii: "s"): return "s"
-            case UInt8(ascii: "r"): return "r"
-            case UInt8(ascii: "g"): return "g"
-            default: return nil
-            }
-        case 2:
-            switch (name[0], name[1]) {
-            case (UInt8(ascii: "g"), UInt8(ascii: "s")): return "gs"
-            case (UInt8(ascii: "p"), UInt8(ascii: "n")): return "pn"
-            case (UInt8(ascii: "p"), UInt8(ascii: "c")): return "pc"
-            default: return nil
-            }
-        default:
-            return nil
+        case 1: return UInt16(name[0])
+        case 2: return UInt16(name[0]) << 8 | UInt16(name[1])
+        default: return 0
         }
     }
     static let pathMethods = WordSet("moveTo lineTo bezierCurveTo quadraticCurveTo arc arcTo ellipse rect roundRect closePath addPath")
@@ -65,11 +51,11 @@ enum CanvasBatchFastPath {
         }
 
         func contains(_ s: Span<UInt8>) -> Bool {
-            guard s.count < byLength.count else { return false }
+            guard s.count > 0, s.count < byLength.count else { return false }
+            let first = s[0]
             // Same lengths: compared whole.
-            return s.withUnsafeBufferPointer { wanted in
-                byLength[wanted.count].contains { w in w.withUnsafeBufferPointer { unsafe memcmp($0.baseAddress!, wanted.baseAddress!, wanted.count) == 0 } }
-            }
+            for w in byLength[s.count] where w[0] == first && s.matches(w.span, at: 0) { return true }
+            return false
         }
     }
 
@@ -141,24 +127,24 @@ enum CanvasBatchFastPath {
         }
 
         mutating func command() -> Bool {
-            guard eat(UInt8(ascii: "[")), let kindName = plainString(), let kind = CanvasBatchFastPath.commandKind(b.extracting(kindName)) else { return false }
-            switch kind {
-            case "c":
+            guard eat(UInt8(ascii: "[")), let kind = plainString() else { return false }
+            switch CanvasBatchFastPath.commandKind(b.extracting(kind)) {
+            case 0x63: // c
                 guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.callMethods.contains(b.extracting(name)) else { return false }
                 return arguments(max: 14)
-            case "s":
+            case 0x73: // s
                 guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.setProperties.contains(b.extracting(name)), eat(UInt8(ascii: ",")) else { return false }
                 guard scalar() || objectReference() else { return false }
-            case "r":
+            case 0x72: // r
                 guard eat(UInt8(ascii: ",")), let w = number(), w >= 0, w <= 16384, eat(UInt8(ascii: ",")), let h = number(), h >= 0, h <= 16384 else { return false }
-            case "g":
+            case 0x67: // g
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let type = plainString(), CanvasBatchFastPath.gradientTypes.contains(b.extracting(type)) else { return false }
                 return arguments(max: 13)
-            case "gs":
+            case 0x6773: // gs
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let color = plainString(), color.count < 256 else { return false }
-            case "pn":
+            case 0x706e: // pn
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), literal("null") || plainString() != nil else { return false }
-            case "pc":
+            case 0x7063: // pc
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.pathMethods.contains(b.extracting(name)) else { return false }
                 return arguments(max: 13)
             default:

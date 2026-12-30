@@ -19,6 +19,39 @@ final class SpanBytesTests: XCTestCase {
         XCTAssertFalse(span.matches("abc", at: 4))
     }
 
+    /// Every length around the vector widths, with the one high byte at every place.
+    func testIsASCII() {
+        for count in 0..<70 {
+            var bytes = [UInt8](repeating: 0x7f, count: count)
+            XCTAssertTrue(bytes.span.isASCII)
+            for k in 0..<count {
+                bytes[k] = 0x80
+                XCTAssertFalse(bytes.span.isASCII, "\(count) \(k)")
+                bytes[k] = 0x7f
+            }
+        }
+    }
+
+    func testWordSetMatchesWholeWords() {
+        let set = CanvasBatchFastPath.WordSet("arc arcTo rect")
+        func has(_ s: String) -> Bool { let b = Array(s.utf8); return set.contains(b.span) }
+        for word in ["arc", "arcTo", "rect"] { XCTAssertTrue(has(word), word) }
+        for word in ["", "a", "arcT", "arcTO", "rec", "recto", "arcToo", "translate"] { XCTAssertFalse(has(word), word) }
+    }
+
+    /// The command kinds are compared as packed bytes: only the exact names pass.
+    func testCanvasCommandKinds() {
+        func passes(_ command: String) -> Bool { CanvasBatchFastPath.accept("[{\"op\":\"canvas\",\"id\":3,\"cmds\":[\(command)]}]") != nil }
+        XCTAssertTrue(passes("[\"c\",\"lineTo\",[1,2]]"))
+        XCTAssertTrue(passes("[\"r\",10,10]"))
+        XCTAssertTrue(passes("[\"gs\",1,0.5,\"red\"]"))
+        XCTAssertTrue(passes("[\"pn\",1,null]"))
+        for kind in ["", "C", "\0c", "\0r", "\\u0000c", "cc", "rr", "sg", "ccc", "\u{e9}"] {
+            XCTAssertFalse(passes("[\"\(kind)\",\"lineTo\",[1,2]]"), kind)
+            XCTAssertFalse(passes("[\"\(kind)\",10,10]"), kind)
+        }
+    }
+
     func testNumberOfUnterminatedBytes() {
         let digits = Array("12.5999".utf8)
         XCTAssertEqual(cNumber(digits.span.extracting(0..<4)), 12.5)
