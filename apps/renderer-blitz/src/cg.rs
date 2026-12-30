@@ -40,6 +40,12 @@ impl<K> Clone for Ref<'_, K> {
     }
 }
 impl<K> Copy for Ref<'_, K> {}
+impl<'a, K> Ref<'a, K> {
+    /// The same object as a member of a collection.
+    fn any(self) -> Ref<'a, Any> {
+        Ref(self.0, PhantomData)
+    }
+}
 
 /// One reference to such an object, released on drop. `Option<Owned<K>>` is what a "Create" function returns.
 #[repr(transparent)]
@@ -49,8 +55,8 @@ impl<K> Owned<K> {
         Ref(self.0, PhantomData)
     }
     fn retained(&self) -> Owned<K> {
-        CFRetain(self.0);
-        Owned(self.0, PhantomData)
+        // SAFETY: a live object (this value holds a reference); the new one belongs to the value returned.
+        Owned(unsafe { CFRetain(self.0) }, PhantomData)
     }
 }
 impl<K> Drop for Owned<K> {
@@ -63,7 +69,7 @@ impl<K> Drop for Owned<K> {
 macro_rules! kinds {
     ($($k:ident),*) => { $(enum $k {})* };
 }
-kinds!(Data, Str, Array, Dictionary, Number, Context, Path, ColorSpace, CgGradient, Image, Provider, Font, Descriptor);
+kinds!(Any, Data, Str, Array, Dictionary, Number, Context, Path, ColorSpace, CgGradient, Image, Provider, Font, Descriptor);
 type CFIndex = isize;
 type CGGlyph = u16;
 
@@ -116,15 +122,15 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(cf: NonNull<c_void>);
-    safe fn CFRetain(cf: NonNull<c_void>) -> NonNull<c_void>;
+    fn CFRetain(cf: NonNull<c_void>) -> NonNull<c_void>;
     fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: CFIndex) -> Option<Owned<Data>>;
     fn CFStringGetCString(s: Ref<'_, Str>, buffer: *mut c_char, size: CFIndex, encoding: u32) -> u8;
     safe fn CFArrayGetCount(array: Ref<'_, Array>) -> CFIndex;
     fn CFArrayGetValueAtIndex<'a>(array: Ref<'a, Array>, idx: CFIndex) -> Ref<'a, Descriptor>;
     fn CFDictionaryCreate(
         allocator: *const c_void,
-        keys: *const *const c_void,
-        values: *const *const c_void,
+        keys: *const Ref<'_, Any>,
+        values: *const Ref<'_, Any>,
         count: CFIndex,
         key_callbacks: *const c_void,
         value_callbacks: *const c_void,
@@ -217,7 +223,8 @@ unsafe extern "C" {
 
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
-    static kCTFontVariationAttribute: NonNull<c_void>;
+    // set before any code runs
+    safe static kCTFontVariationAttribute: Ref<'static, Str>;
     safe fn CTFontCreateWithFontDescriptor(descriptor: Ref<'_, Descriptor>, size: f64, matrix: Option<&CGAffineTransform>) -> Option<Owned<Font>>;
     safe fn CTFontCreateCopyWithAttributes(font: Ref<'_, Font>, size: f64, matrix: Option<&CGAffineTransform>, attributes: Option<Ref<'_, Descriptor>>) -> Option<Owned<Font>>;
     fn CTFontDrawGlyphs(font: Ref<'_, Font>, glyphs: *const CGGlyph, positions: *const CGPoint, count: usize, context: Ref<'_, Context>);
@@ -460,16 +467,22 @@ fn data_copy(bytes: &[u8]) -> Option<Owned<Data>> {
     unsafe { CFDataCreate(null(), bytes.as_ptr(), bytes.len() as CFIndex) }
 }
 
-fn number<T>(kind: CFIndex, value: &T) -> Option<Owned<Number>> {
-    // SAFETY: the two callers pass the type that `kind` names, read during the call.
-    unsafe { CFNumberCreate(null(), kind, std::ptr::from_ref(value).cast()) }
+fn number_i32(value: i32) -> Option<Owned<Number>> {
+    // SAFETY: a pointer to the type that the constant names, read during the call.
+    unsafe { CFNumberCreate(null(), kCFNumberSInt32Type, (&raw const value).cast()) }
 }
 
-fn dictionary(keys: &[NonNull<c_void>], values: &[NonNull<c_void>]) -> Option<Owned<Dictionary>> {
+fn number_f64(value: f64) -> Option<Owned<Number>> {
+    // SAFETY: a pointer to the type that the constant names, read during the call.
+    unsafe { CFNumberCreate(null(), kCFNumberDoubleType, (&raw const value).cast()) }
+}
+
+/// The dictionary of `keys[i]`: `values[i]`.
+fn dictionary(keys: &[Ref<'_, Any>], values: &[Ref<'_, Any>]) -> Option<Owned<Dictionary>> {
     let count = keys.len().min(values.len()) as CFIndex;
-    // SAFETY: `count` live objects in each array, retained by the dictionary through the CF type callbacks.
+    // SAFETY: `count` live objects in each array (`Ref`), retained by the dictionary through the CF type callbacks.
     unsafe {
-        CFDictionaryCreate(null(), keys.as_ptr().cast(), values.as_ptr().cast(), count, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks)
+        CFDictionaryCreate(null(), keys.as_ptr(), values.as_ptr(), count, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks)
     }
 }
 
@@ -486,14 +499,14 @@ fn sized_font(font: &FontData, size: f32, coords: &[NormalizedCoord]) -> Option<
         let mut keys = Vec::new();
         let mut vals = Vec::new();
         for (tag, v) in &axes {
-            keys.push(number(kCFNumberSInt32Type, &(*tag as i32))?);
-            vals.push(number(kCFNumberDoubleType, v)?);
+            keys.push(number_i32(*tag as i32)?);
+            vals.push(number_f64(*v)?);
         }
-        let raw = |n: &[Owned<Number>]| n.iter().map(|n| n.0).collect::<Vec<_>>();
-        let variation = dictionary(&raw(&keys), &raw(&vals))?;
-        // SAFETY: a constant CoreText sets before any code runs.
-        let attr_key = unsafe { kCTFontVariationAttribute };
-        let attrs = dictionary(&[attr_key], &[variation.0])?;
+        fn refs(n: &[Owned<Number>]) -> Vec<Ref<'_, Any>> {
+            n.iter().map(|n| n.get().any()).collect()
+        }
+        let variation = dictionary(&refs(&keys), &refs(&vals))?;
+        let attrs = dictionary(&[kCTFontVariationAttribute.any()], &[variation.get().any()])?;
         let desc = CTFontDescriptorCreateWithAttributes(attrs.get())?;
         CTFontCreateCopyWithAttributes(base.get(), size as f64, None, Some(desc.get()))
     });

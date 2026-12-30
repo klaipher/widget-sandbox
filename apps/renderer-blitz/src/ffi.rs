@@ -153,8 +153,9 @@ pub unsafe extern "C" fn twb_render(handle: *mut Renderer, buffer: *mut u8, capa
         return -1.0;
     }
     with_renderer(handle, -1.0, |r| {
-        // SAFETY: the caller's buffer of `capacity` bytes, not NULL (above), used by nothing else during the call.
-        r.render_into(unsafe { std::slice::from_raw_parts_mut(buffer, capacity) })
+        // SAFETY: the caller's buffer of `capacity` bytes, not NULL (above), used by nothing else during the call; it
+        // may be fresh memory, which `MaybeUninit` allows.
+        r.render_into(unsafe { std::slice::from_raw_parts_mut(buffer.cast(), capacity) })
     })
 }
 

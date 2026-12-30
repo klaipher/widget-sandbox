@@ -18,6 +18,7 @@ use blitz_traits::events::{
 use blitz_traits::shell::{ColorScheme, Viewport};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 const MIN_HEIGHT: f64 = 24.0;
@@ -478,7 +479,7 @@ impl Renderer {
 
     /// Paints into a caller-owned buffer of `capacity` bytes (premultiplied RGBA8,
     /// `viewport_px()` sized). Returns the paint time in ms, -2 when the buffer is too small.
-    pub fn render_into(&mut self, buffer: &mut [u8]) -> f64 {
+    pub fn render_into(&mut self, buffer: &mut [MaybeUninit<u8>]) -> f64 {
         let t0 = now();
         let (w, h) = self.viewport_px();
         let need = (w as usize) * (h as usize) * 4;
@@ -487,7 +488,7 @@ impl Renderer {
         }
         let pixels = self.render();
         let n = need.min(pixels.len());
-        buffer[..n].copy_from_slice(&pixels[..n]);
+        buffer[..n].write_copy_of_slice(&pixels[..n]);
         now() - t0
     }
 

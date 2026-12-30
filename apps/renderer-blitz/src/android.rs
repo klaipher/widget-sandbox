@@ -172,6 +172,6 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_render(
     }
     with_renderer(handle as *mut Renderer, -1.0, |r| {
         // SAFETY: the direct buffer's address and capacity; the Java side leaves it alone during the call.
-        r.render_into(unsafe { std::slice::from_raw_parts_mut(ptr, cap) })
+        r.render_into(unsafe { std::slice::from_raw_parts_mut(ptr.cast(), cap) })
     })
 }
