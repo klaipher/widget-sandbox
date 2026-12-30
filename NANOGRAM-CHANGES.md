@@ -42,6 +42,12 @@ overriding the clock format. The package still supports macOS 10.13 through 12, 
 - Where: `Package.swift`, `packages/ios/Sources`, `packages/ios/Tests/WidgetSandboxTests`.
 - Upstream: no. When merging, port upstream's parser changes onto the `Span` versions.
 
+### Rust lints and fuzz target
+- What: `unwrap`/`expect`/`panic` denied outside tests in the crates of `packages/rust` that have none; a fuzz target for
+  the frame reader.
+- Where: those crates' `lib.rs`, `packages/rust/fuzz/`.
+- Upstream: no.
+
 ## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
 
 Owner rule of 2026-12-07: always take upstream, port ours on top, and the widget-sandbox fork must let both upstream lines

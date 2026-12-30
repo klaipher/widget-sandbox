@@ -8,6 +8,7 @@
 //! one clock; checked against `packages/core/tests/fixtures/cpu-budget.json`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 /// What a task may do now: run with `slice_ms`, or wait until `retry_at`.
 #[derive(Clone, Copy, Debug)]

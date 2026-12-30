@@ -22,6 +22,9 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
     canvas words -1 to -3 %, binary op decoding +2 to +4 % (+0.5 % for the whole validation of a binary batch).
 - `WidgetParseProbe.swift` (debug builds): the observer says it is read and written under its lock, so the file builds in the
   Swift 6 language mode (2026-12-29). No change in behaviour.
+- Rust safety pass (2026-12-30): `twidget_bundle_stamp`, `twidget_cpu_budget`, `twidget_gesture`, `twidget_host`,
+  `twidget_intl` and `twidget_sdk_policy` deny `unwrap`, `expect` and `panic` outside tests; new fuzz target
+  `packages/rust/fuzz` (`frames`: the stream's frame reader). No change in behaviour.
 - `PluralRules.swift`: the one `NSDecimalRound` call says `unsafe`; Nanogram for iOS builds this file with strict memory safety
   (2026-12-29). No change in behaviour.
 - **Telegram's `android/rust` line merged up to e4601ae1** (2026-12-26, r1226; Telegram-Android 13.4.6's pin).

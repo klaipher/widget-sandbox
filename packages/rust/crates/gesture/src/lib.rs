@@ -8,6 +8,7 @@
 //! from the widget's leading edge and top; checked against `packages/core/tests/fixtures/gesture-policy.json`.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 /// What the widget takes of a press beyond its taps and double taps, from `touch-action` (and a learned
 /// `preventDefault` on pointerdown).
