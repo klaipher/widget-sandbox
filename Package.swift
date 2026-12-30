@@ -126,7 +126,6 @@ for target in package.targets where target.type == .regular || target.type == .t
     if target.name == "CQuickJS" || target.name == "CQuickJSBox" { continue }
     var settings: [SwiftSetting] = [.swiftLanguageMode(.v6), .enableExperimentalFeature("Lifetimes")]
     if target.type == .regular { settings += [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)] }
-    if localCheckout { settings += [.unsafeFlags(["-Xfrontend", "-disable-dynamic-actor-isolation"])] }
     target.swiftSettings = settings
 }
 
