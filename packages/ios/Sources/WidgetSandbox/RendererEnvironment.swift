@@ -191,15 +191,15 @@ public final class RendererPool {
         let key = ObjectIdentifier(renderer)
         guard resetting[key] == nil else { return }
         resetting[key] = renderer
-        nonisolated(unsafe) let pool = self
+        nonisolated(unsafe) weak let weakPool = self
         MainActor.assumeIsolated {
             renderer.prepareForReuse { [weak renderer] success in
-                guard let renderer, unsafe pool.resetting.removeValue(forKey: key) != nil else { return }
-                if success, unsafe pool.targetSize > 0, unsafe pool.idle.count < pool.targetSize * 2 {
-                    unsafe pool.idle.append(renderer)
-                    unsafe pool.recycled += 1
+                guard let pool = unsafe weakPool, let renderer, pool.resetting.removeValue(forKey: key) != nil else { return }
+                if success, pool.targetSize > 0, pool.idle.count < pool.targetSize * 2 {
+                    pool.idle.append(renderer)
+                    pool.recycled += 1
                 } else {
-                    unsafe pool.destroy(renderer)
+                    pool.destroy(renderer)
                 }
             }
         }
