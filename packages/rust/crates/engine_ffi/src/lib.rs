@@ -10,7 +10,7 @@
 //! holds a guard that serving takes back before it returns, so none reaches the glue later.
 
 #![deny(unsafe_op_in_unsafe_fn)]
-#![cfg_attr(not(test), deny(clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block))]
+#![deny(clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block)]
 
 mod hosted;
 

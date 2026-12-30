@@ -30,11 +30,14 @@ fn init_logging() {
     });
 }
 
+/// # Safety
+/// `s` is NULL or a NUL-terminated string that stays unchanged during the call.
 unsafe fn c_str(s: *const c_char) -> String {
     if s.is_null() {
         return String::new();
     }
-    CStr::from_ptr(s).to_string_lossy().into_owned()
+    // SAFETY: not NULL, and terminated by the caller's contract.
+    unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()
 }
 
 fn ret_string(s: String) -> *mut c_char {
@@ -45,7 +48,8 @@ fn ret_string(s: String) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_create(width: f64, dpr: f64, theme: *const c_char) -> *mut Renderer {
     init_logging();
-    let dark = c_str(theme) == "dark";
+    // SAFETY: a string of the caller, as twidget_blitz.h says.
+    let dark = unsafe { c_str(theme) } == "dark";
     match catch_unwind(|| Renderer::new(width, dpr, dark, fonts())) {
         Ok(r) => Box::into_raw(Box::new(r)),
         Err(_) => {
@@ -58,14 +62,16 @@ pub unsafe extern "C" fn twb_create(width: f64, dpr: f64, theme: *const c_char) 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_destroy(handle: *mut Renderer) {
     if !handle.is_null() {
-        drop(Box::from_raw(handle));
+        // SAFETY: a handle of twb_create, destroyed once (twidget_blitz.h).
+        drop(unsafe { Box::from_raw(handle) });
     }
 }
 
 /// Host → renderer message (JSON). Returns a JSON array of renderer → host messages.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_receive(handle: *mut Renderer, json: *const c_char) -> *mut c_char {
-    let text = c_str(json);
+    // SAFETY: a string of the caller, as twidget_blitz.h says.
+    let text = unsafe { c_str(json) };
     ret_string(with_renderer(handle, "[]".to_string(), |r| match serde_json::from_str::<Value>(&text) {
         Ok(msg) => messages(r.receive(&msg)),
         Err(e) => messages(vec![serde_json::json!({ "type": "violation", "detail": format!("bad message: {e}") })]),
@@ -83,7 +89,8 @@ pub unsafe extern "C" fn twb_set_width(handle: *mut Renderer, width: f64) -> *mu
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_set_theme(handle: *mut Renderer, theme: *const c_char) -> *mut c_char {
-    let dark = c_str(theme) == "dark";
+    // SAFETY: a string of the caller, as twidget_blitz.h says.
+    let dark = unsafe { c_str(theme) } == "dark";
     ret_string(with_renderer(handle, "[]".to_string(), |r| {
         let mut out = Vec::new();
         r.set_theme(dark, &mut out);
@@ -102,10 +109,12 @@ pub unsafe extern "C" fn twb_touch(handle: *mut Renderer, action: i32, x: f64, y
 pub unsafe extern "C" fn twb_size(handle: *mut Renderer, width: *mut u32, height: *mut u32) {
     let (w, h) = with_renderer(handle, (0, 0), |r| r.viewport_px());
     if !width.is_null() {
-        *width = w;
+        // SAFETY: not NULL, a u32 of the caller.
+        unsafe { *width = w };
     }
     if !height.is_null() {
-        *height = h;
+        // SAFETY: not NULL, a u32 of the caller.
+        unsafe { *height = h };
     }
 }
 
@@ -113,7 +122,9 @@ pub unsafe extern "C" fn twb_size(handle: *mut Renderer, width: *mut u32, height
 /// False when the name is unknown or unavailable on this platform.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_set_backend(handle: *mut Renderer, name: *const c_char) -> bool {
-    let Some(backend) = crate::Backend::parse(&c_str(name)) else { return false };
+    // SAFETY: a string of the caller, as twidget_blitz.h says.
+    let name = unsafe { c_str(name) };
+    let Some(backend) = crate::Backend::parse(&name) else { return false };
     with_renderer(handle, false, |r| {
         r.set_backend(backend);
         true
@@ -141,7 +152,10 @@ pub unsafe extern "C" fn twb_render(handle: *mut Renderer, buffer: *mut u8, capa
     if buffer.is_null() {
         return -1.0;
     }
-    with_renderer(handle, -1.0, |r| r.render_into(buffer, capacity))
+    with_renderer(handle, -1.0, |r| {
+        // SAFETY: the caller's buffer of `capacity` bytes, not NULL (above), used by nothing else during the call.
+        r.render_into(unsafe { std::slice::from_raw_parts_mut(buffer, capacity) })
+    })
 }
 
 /// Diagnostics: the font collection (family count, emoji mapping). Release with `twb_string_free`.
@@ -157,7 +171,8 @@ pub extern "C" fn twb_font_report() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_string_free(s: *mut c_char) {
     if !s.is_null() {
-        drop(CString::from_raw(s));
+        // SAFETY: a string a twb_* function returned (CString::into_raw), freed once.
+        drop(unsafe { CString::from_raw(s) });
     }
 }
 
@@ -174,6 +189,7 @@ pub extern "C" fn twb_alloc(len: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_free(p: *mut u8, len: usize) {
     if !p.is_null() {
-        drop(Vec::from_raw_parts(p, 0, len.max(1)));
+        // SAFETY: from twb_alloc(len), whose vector had this capacity; freed once.
+        drop(unsafe { Vec::from_raw_parts(p, 0, len.max(1)) });
     }
 }

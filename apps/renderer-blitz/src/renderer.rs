@@ -478,15 +478,16 @@ impl Renderer {
 
     /// Paints into a caller-owned buffer of `capacity` bytes (premultiplied RGBA8,
     /// `viewport_px()` sized). Returns the paint time in ms, -2 when the buffer is too small.
-    pub fn render_into(&mut self, buffer: *mut u8, capacity: usize) -> f64 {
+    pub fn render_into(&mut self, buffer: &mut [u8]) -> f64 {
         let t0 = now();
         let (w, h) = self.viewport_px();
         let need = (w as usize) * (h as usize) * 4;
-        if capacity < need {
+        if buffer.len() < need {
             return -2.0;
         }
         let pixels = self.render();
-        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), buffer, need.min(pixels.len())) };
+        let n = need.min(pixels.len());
+        buffer[..n].copy_from_slice(&pixels[..n]);
         now() - t0
     }
 

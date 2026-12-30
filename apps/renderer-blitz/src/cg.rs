@@ -12,6 +12,8 @@
 //! takes its first stop colour.
 
 #![allow(non_upper_case_globals, non_snake_case, clippy::too_many_arguments)]
+// Handles are `Ref`/`Owned`: always live, released by drop. A declaration is `safe` where that and its value arguments
+// are all the call needs.
 
 use anyrender::{Filter, Glyph, ImageRenderer, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext};
 use kurbo::{Affine, Cap, Join, PathEl, Point, Rect, RoundedRect, Shape, Stroke};
@@ -20,28 +22,49 @@ use peniko::{BlendMode, Color, ColorStops, Compose, Extend, Fill, FontData, Grad
 use skrifa::MetadataProvider;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
-use std::ptr::null;
+use std::marker::PhantomData;
+use std::ptr::{null, NonNull};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const TOLERANCE: f64 = 0.1;
 
 // ───────────────────────── FFI ─────────────────────────
 
-type CFTypeRef = *const c_void;
-type CFDataRef = *const c_void;
-type CFStringRef = *const c_void;
-type CFArrayRef = *const c_void;
-type CFDictionaryRef = *const c_void;
-type CFNumberRef = *const c_void;
+/// A live CoreFoundation-family object (CG, CT and CF types alike), borrowed from the [`Owned`] that releases it.
+/// The kind parameter keeps a path from being passed where a context goes.
+#[repr(transparent)]
+struct Ref<'a, K>(NonNull<c_void>, PhantomData<(&'a (), fn() -> K)>);
+impl<K> Clone for Ref<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for Ref<'_, K> {}
+
+/// One reference to such an object, released on drop. `Option<Owned<K>>` is what a "Create" function returns.
+#[repr(transparent)]
+struct Owned<K>(NonNull<c_void>, PhantomData<fn() -> K>);
+impl<K> Owned<K> {
+    fn get(&self) -> Ref<'_, K> {
+        Ref(self.0, PhantomData)
+    }
+    fn retained(&self) -> Owned<K> {
+        CFRetain(self.0);
+        Owned(self.0, PhantomData)
+    }
+}
+impl<K> Drop for Owned<K> {
+    fn drop(&mut self) {
+        // SAFETY: the one reference this value holds, given up once.
+        unsafe { CFRelease(self.0) };
+    }
+}
+
+macro_rules! kinds {
+    ($($k:ident),*) => { $(enum $k {})* };
+}
+kinds!(Data, Str, Array, Dictionary, Number, Context, Path, ColorSpace, CgGradient, Image, Provider, Font, Descriptor);
 type CFIndex = isize;
-type CGContextRef = *mut c_void;
-type CGColorSpaceRef = *mut c_void;
-type CGPathRef = *mut c_void;
-type CGGradientRef = *mut c_void;
-type CGImageRef = *mut c_void;
-type CGDataProviderRef = *mut c_void;
-type CTFontRef = *const c_void;
-type CTFontDescriptorRef = *const c_void;
 type CGGlyph = u16;
 
 #[repr(C)]
@@ -92,11 +115,12 @@ const kCGRenderingIntentDefault: i32 = 0;
 unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
-    fn CFRelease(cf: CFTypeRef);
-    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: CFIndex) -> CFDataRef;
-    fn CFStringGetCString(s: CFStringRef, buffer: *mut c_char, size: CFIndex, encoding: u32) -> u8;
-    fn CFArrayGetCount(array: CFArrayRef) -> CFIndex;
-    fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: CFIndex) -> *const c_void;
+    fn CFRelease(cf: NonNull<c_void>);
+    safe fn CFRetain(cf: NonNull<c_void>) -> NonNull<c_void>;
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: CFIndex) -> Option<Owned<Data>>;
+    fn CFStringGetCString(s: Ref<'_, Str>, buffer: *mut c_char, size: CFIndex, encoding: u32) -> u8;
+    safe fn CFArrayGetCount(array: Ref<'_, Array>) -> CFIndex;
+    fn CFArrayGetValueAtIndex<'a>(array: Ref<'a, Array>, idx: CFIndex) -> Ref<'a, Descriptor>;
     fn CFDictionaryCreate(
         allocator: *const c_void,
         keys: *const *const c_void,
@@ -104,108 +128,102 @@ unsafe extern "C" {
         count: CFIndex,
         key_callbacks: *const c_void,
         value_callbacks: *const c_void,
-    ) -> CFDictionaryRef;
-    fn CFNumberCreate(allocator: *const c_void, the_type: CFIndex, value: *const c_void) -> CFNumberRef;
+    ) -> Option<Owned<Dictionary>>;
+    fn CFNumberCreate(allocator: *const c_void, the_type: CFIndex, value: *const c_void) -> Option<Owned<Number>>;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGColorSpaceCreateDeviceRGB() -> CGColorSpaceRef;
-    fn CGColorSpaceRelease(space: CGColorSpaceRef);
+    safe fn CGColorSpaceCreateDeviceRGB() -> Option<Owned<ColorSpace>>;
     fn CGBitmapContextCreate(
         data: *mut c_void,
         width: usize,
         height: usize,
         bits_per_component: usize,
         bytes_per_row: usize,
-        space: CGColorSpaceRef,
+        space: Ref<'_, ColorSpace>,
         bitmap_info: u32,
-    ) -> CGContextRef;
-    fn CGContextRelease(c: CGContextRef);
-    fn CGContextSaveGState(c: CGContextRef);
-    fn CGContextRestoreGState(c: CGContextRef);
-    fn CGContextConcatCTM(c: CGContextRef, t: CGAffineTransform);
-    fn CGContextTranslateCTM(c: CGContextRef, tx: f64, ty: f64);
-    fn CGContextScaleCTM(c: CGContextRef, sx: f64, sy: f64);
-    fn CGContextSetRGBFillColor(c: CGContextRef, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextSetRGBStrokeColor(c: CGContextRef, r: f64, g: f64, b: f64, a: f64);
-    fn CGContextBeginPath(c: CGContextRef);
-    fn CGContextAddPath(c: CGContextRef, path: CGPathRef);
-    fn CGContextFillPath(c: CGContextRef);
-    fn CGContextEOFillPath(c: CGContextRef);
-    fn CGContextStrokePath(c: CGContextRef);
-    fn CGContextClip(c: CGContextRef);
-    fn CGContextEOClip(c: CGContextRef);
-    fn CGContextReplacePathWithStrokedPath(c: CGContextRef);
-    fn CGContextSetLineWidth(c: CGContextRef, width: f64);
-    fn CGContextSetLineJoin(c: CGContextRef, join: i32);
-    fn CGContextSetLineCap(c: CGContextRef, cap: i32);
-    fn CGContextSetMiterLimit(c: CGContextRef, limit: f64);
-    fn CGContextSetLineDash(c: CGContextRef, phase: f64, lengths: *const f64, count: usize);
-    fn CGContextSetAlpha(c: CGContextRef, alpha: f64);
-    fn CGContextSetBlendMode(c: CGContextRef, mode: i32);
-    fn CGContextBeginTransparencyLayer(c: CGContextRef, aux: *const c_void);
-    fn CGContextEndTransparencyLayer(c: CGContextRef);
-    fn CGContextSetShouldAntialias(c: CGContextRef, b: bool);
-    fn CGContextSetAllowsAntialiasing(c: CGContextRef, b: bool);
-    fn CGContextSetShouldSmoothFonts(c: CGContextRef, b: bool);
-    fn CGContextSetAllowsFontSmoothing(c: CGContextRef, b: bool);
-    fn CGContextSetShouldSubpixelPositionFonts(c: CGContextRef, b: bool);
-    fn CGContextSetAllowsFontSubpixelPositioning(c: CGContextRef, b: bool);
-    fn CGContextSetShouldSubpixelQuantizeFonts(c: CGContextRef, b: bool);
-    fn CGContextSetAllowsFontSubpixelQuantization(c: CGContextRef, b: bool);
-    fn CGContextSetTextMatrix(c: CGContextRef, t: CGAffineTransform);
-    fn CGContextSetTextDrawingMode(c: CGContextRef, mode: i32);
-    fn CGContextSetInterpolationQuality(c: CGContextRef, quality: i32);
-    fn CGContextDrawLinearGradient(c: CGContextRef, g: CGGradientRef, start: CGPoint, end: CGPoint, options: u32);
-    fn CGContextDrawRadialGradient(
-        c: CGContextRef,
-        g: CGGradientRef,
+    ) -> Option<Owned<Context>>;
+    safe fn CGContextSaveGState(c: Ref<'_, Context>);
+    safe fn CGContextRestoreGState(c: Ref<'_, Context>);
+    safe fn CGContextConcatCTM(c: Ref<'_, Context>, t: CGAffineTransform);
+    safe fn CGContextTranslateCTM(c: Ref<'_, Context>, tx: f64, ty: f64);
+    safe fn CGContextScaleCTM(c: Ref<'_, Context>, sx: f64, sy: f64);
+    safe fn CGContextSetRGBFillColor(c: Ref<'_, Context>, r: f64, g: f64, b: f64, a: f64);
+    safe fn CGContextSetRGBStrokeColor(c: Ref<'_, Context>, r: f64, g: f64, b: f64, a: f64);
+    safe fn CGContextBeginPath(c: Ref<'_, Context>);
+    safe fn CGContextAddPath(c: Ref<'_, Context>, path: Ref<'_, Path>);
+    safe fn CGContextFillPath(c: Ref<'_, Context>);
+    safe fn CGContextEOFillPath(c: Ref<'_, Context>);
+    safe fn CGContextStrokePath(c: Ref<'_, Context>);
+    safe fn CGContextClip(c: Ref<'_, Context>);
+    safe fn CGContextEOClip(c: Ref<'_, Context>);
+    safe fn CGContextReplacePathWithStrokedPath(c: Ref<'_, Context>);
+    safe fn CGContextSetLineWidth(c: Ref<'_, Context>, width: f64);
+    safe fn CGContextSetLineJoin(c: Ref<'_, Context>, join: i32);
+    safe fn CGContextSetLineCap(c: Ref<'_, Context>, cap: i32);
+    safe fn CGContextSetMiterLimit(c: Ref<'_, Context>, limit: f64);
+    fn CGContextSetLineDash(c: Ref<'_, Context>, phase: f64, lengths: *const f64, count: usize);
+    safe fn CGContextSetAlpha(c: Ref<'_, Context>, alpha: f64);
+    safe fn CGContextSetBlendMode(c: Ref<'_, Context>, mode: i32);
+    safe fn CGContextBeginTransparencyLayer(c: Ref<'_, Context>, aux: Option<Ref<'_, Dictionary>>);
+    safe fn CGContextEndTransparencyLayer(c: Ref<'_, Context>);
+    safe fn CGContextSetShouldAntialias(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetAllowsAntialiasing(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetShouldSmoothFonts(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetAllowsFontSmoothing(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetShouldSubpixelPositionFonts(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetAllowsFontSubpixelPositioning(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetShouldSubpixelQuantizeFonts(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetAllowsFontSubpixelQuantization(c: Ref<'_, Context>, b: bool);
+    safe fn CGContextSetTextMatrix(c: Ref<'_, Context>, t: CGAffineTransform);
+    safe fn CGContextSetTextDrawingMode(c: Ref<'_, Context>, mode: i32);
+    safe fn CGContextSetInterpolationQuality(c: Ref<'_, Context>, quality: i32);
+    safe fn CGContextDrawLinearGradient(c: Ref<'_, Context>, g: Ref<'_, CgGradient>, start: CGPoint, end: CGPoint, options: u32);
+    safe fn CGContextDrawRadialGradient(
+        c: Ref<'_, Context>,
+        g: Ref<'_, CgGradient>,
         start_center: CGPoint,
         start_radius: f64,
         end_center: CGPoint,
         end_radius: f64,
         options: u32,
     );
-    fn CGGradientCreateWithColorComponents(space: CGColorSpaceRef, components: *const f64, locations: *const f64, count: usize) -> CGGradientRef;
-    fn CGGradientRelease(g: CGGradientRef);
-    fn CGContextDrawImage(c: CGContextRef, rect: CGRect, image: CGImageRef);
-    fn CGContextDrawTiledImage(c: CGContextRef, rect: CGRect, image: CGImageRef);
+    fn CGGradientCreateWithColorComponents(space: Ref<'_, ColorSpace>, components: *const f64, locations: *const f64, count: usize) -> Option<Owned<CgGradient>>;
+    safe fn CGContextDrawImage(c: Ref<'_, Context>, rect: CGRect, image: Ref<'_, Image>);
+    safe fn CGContextDrawTiledImage(c: Ref<'_, Context>, rect: CGRect, image: Ref<'_, Image>);
     fn CGImageCreate(
         width: usize,
         height: usize,
         bits_per_component: usize,
         bits_per_pixel: usize,
         bytes_per_row: usize,
-        space: CGColorSpaceRef,
+        space: Ref<'_, ColorSpace>,
         bitmap_info: u32,
-        provider: CGDataProviderRef,
+        provider: Ref<'_, Provider>,
         decode: *const f64,
         should_interpolate: bool,
         intent: i32,
-    ) -> CGImageRef;
-    fn CGImageRelease(image: CGImageRef);
-    fn CGDataProviderCreateWithCFData(data: CFDataRef) -> CGDataProviderRef;
-    fn CGDataProviderRelease(provider: CGDataProviderRef);
-    fn CGPathCreateMutable() -> CGPathRef;
-    fn CGPathMoveToPoint(path: CGPathRef, m: *const CGAffineTransform, x: f64, y: f64);
-    fn CGPathAddLineToPoint(path: CGPathRef, m: *const CGAffineTransform, x: f64, y: f64);
-    fn CGPathAddQuadCurveToPoint(path: CGPathRef, m: *const CGAffineTransform, cpx: f64, cpy: f64, x: f64, y: f64);
-    fn CGPathAddCurveToPoint(path: CGPathRef, m: *const CGAffineTransform, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64);
-    fn CGPathCloseSubpath(path: CGPathRef);
-    fn CGPathGetBoundingBox(path: CGPathRef) -> CGRect;
-    fn CGPathRelease(path: CGPathRef);
+    ) -> Option<Owned<Image>>;
+    safe fn CGDataProviderCreateWithCFData(data: Ref<'_, Data>) -> Option<Owned<Provider>>;
+    safe fn CGPathCreateMutable() -> Option<Owned<Path>>;
+    safe fn CGPathMoveToPoint(path: Ref<'_, Path>, m: Option<&CGAffineTransform>, x: f64, y: f64);
+    safe fn CGPathAddLineToPoint(path: Ref<'_, Path>, m: Option<&CGAffineTransform>, x: f64, y: f64);
+    safe fn CGPathAddQuadCurveToPoint(path: Ref<'_, Path>, m: Option<&CGAffineTransform>, cpx: f64, cpy: f64, x: f64, y: f64);
+    safe fn CGPathAddCurveToPoint(path: Ref<'_, Path>, m: Option<&CGAffineTransform>, c1x: f64, c1y: f64, c2x: f64, c2y: f64, x: f64, y: f64);
+    safe fn CGPathCloseSubpath(path: Ref<'_, Path>);
+    safe fn CGPathGetBoundingBox(path: Ref<'_, Path>) -> CGRect;
 }
 
 #[link(name = "CoreText", kind = "framework")]
 unsafe extern "C" {
-    static kCTFontVariationAttribute: CFStringRef;
-    fn CTFontCreateWithFontDescriptor(descriptor: CTFontDescriptorRef, size: f64, matrix: *const CGAffineTransform) -> CTFontRef;
-    fn CTFontCreateCopyWithAttributes(font: CTFontRef, size: f64, matrix: *const CGAffineTransform, attributes: CTFontDescriptorRef) -> CTFontRef;
-    fn CTFontDrawGlyphs(font: CTFontRef, glyphs: *const CGGlyph, positions: *const CGPoint, count: usize, context: CGContextRef);
-    fn CTFontCopyPostScriptName(font: CTFontRef) -> CFStringRef;
-    fn CTFontDescriptorCreateWithAttributes(attributes: CFDictionaryRef) -> CTFontDescriptorRef;
-    fn CTFontManagerCreateFontDescriptorsFromData(data: CFDataRef) -> CFArrayRef;
+    static kCTFontVariationAttribute: NonNull<c_void>;
+    safe fn CTFontCreateWithFontDescriptor(descriptor: Ref<'_, Descriptor>, size: f64, matrix: Option<&CGAffineTransform>) -> Option<Owned<Font>>;
+    safe fn CTFontCreateCopyWithAttributes(font: Ref<'_, Font>, size: f64, matrix: Option<&CGAffineTransform>, attributes: Option<Ref<'_, Descriptor>>) -> Option<Owned<Font>>;
+    fn CTFontDrawGlyphs(font: Ref<'_, Font>, glyphs: *const CGGlyph, positions: *const CGPoint, count: usize, context: Ref<'_, Context>);
+    safe fn CTFontCopyPostScriptName(font: Ref<'_, Font>) -> Option<Owned<Str>>;
+    safe fn CTFontDescriptorCreateWithAttributes(attributes: Ref<'_, Dictionary>) -> Option<Owned<Descriptor>>;
+    safe fn CTFontManagerCreateFontDescriptorsFromData(data: Ref<'_, Data>) -> Option<Owned<Array>>;
 }
 
 // ───────────────────────── helpers ─────────────────────────
@@ -224,11 +242,9 @@ fn rgba(c: Color) -> [f64; 4] {
     [r.clamp(0.0, 1.0) as f64, g.clamp(0.0, 1.0) as f64, b.clamp(0.0, 1.0) as f64, a.clamp(0.0, 1.0) as f64]
 }
 
-fn cf_to_string(s: CFStringRef) -> String {
-    if s.is_null() {
-        return String::new();
-    }
+fn cf_to_string(s: Ref<'_, Str>) -> String {
     let mut buf = vec![0u8; 512];
+    // SAFETY: a live string, and a buffer of the length passed, which the call fills with a C string.
     let ok = unsafe { CFStringGetCString(s, buf.as_mut_ptr() as *mut c_char, buf.len() as CFIndex, kCFStringEncodingUTF8) };
     if ok == 0 {
         return String::new();
@@ -239,41 +255,42 @@ fn cf_to_string(s: CFStringRef) -> String {
 
 /// A CGPath from any kurbo shape; `transform` bakes an affine into the points
 /// (for clips, which must not disturb the CTM).
-unsafe fn cg_path(shape: &impl Shape, transform: Option<Affine>) -> CGPathRef {
-    let path = CGPathCreateMutable();
+fn cg_path(shape: &impl Shape, transform: Option<Affine>) -> Option<Owned<Path>> {
+    let owned = CGPathCreateMutable()?;
+    let path = owned.get();
     let t = |p: Point| transform.map_or(p, |a| a * p);
     let mut open = false;
     for el in shape.path_elements(TOLERANCE) {
         match el {
             PathEl::MoveTo(p) => {
                 let p = t(p);
-                CGPathMoveToPoint(path, null(), p.x, p.y);
+                CGPathMoveToPoint(path, None, p.x, p.y);
                 open = true;
             }
             PathEl::LineTo(p) => {
                 let p = t(p);
                 if open {
-                    CGPathAddLineToPoint(path, null(), p.x, p.y);
+                    CGPathAddLineToPoint(path, None, p.x, p.y);
                 } else {
-                    CGPathMoveToPoint(path, null(), p.x, p.y);
+                    CGPathMoveToPoint(path, None, p.x, p.y);
                     open = true;
                 }
             }
             PathEl::QuadTo(c, p) => {
                 let (c, p) = (t(c), t(p));
                 if !open {
-                    CGPathMoveToPoint(path, null(), c.x, c.y);
+                    CGPathMoveToPoint(path, None, c.x, c.y);
                     open = true;
                 }
-                CGPathAddQuadCurveToPoint(path, null(), c.x, c.y, p.x, p.y);
+                CGPathAddQuadCurveToPoint(path, None, c.x, c.y, p.x, p.y);
             }
             PathEl::CurveTo(c1, c2, p) => {
                 let (c1, c2, p) = (t(c1), t(c2), t(p));
                 if !open {
-                    CGPathMoveToPoint(path, null(), c1.x, c1.y);
+                    CGPathMoveToPoint(path, None, c1.x, c1.y);
                     open = true;
                 }
-                CGPathAddCurveToPoint(path, null(), c1.x, c1.y, c2.x, c2.y, p.x, p.y);
+                CGPathAddCurveToPoint(path, None, c1.x, c1.y, c2.x, c2.y, p.x, p.y);
             }
             PathEl::ClosePath => {
                 if open {
@@ -283,7 +300,7 @@ unsafe fn cg_path(shape: &impl Shape, transform: Option<Affine>) -> CGPathRef {
             }
         }
     }
-    path
+    Some(owned)
 }
 
 fn blend_mode(b: BlendMode) -> i32 {
@@ -365,9 +382,11 @@ struct FontKey {
 
 struct Fonts {
     /// (blob id, face index) → CTFont at a nominal size, created from the font bytes.
-    base: HashMap<(u64, u32), usize>,
-    sized: HashMap<FontKey, usize>,
+    base: HashMap<(u64, u32), Option<Owned<Font>>>,
+    sized: HashMap<FontKey, Option<Owned<Font>>>,
 }
+// SAFETY: CTFont objects are immutable and CoreText allows their use from any thread; CFRetain and CFRelease are
+// thread-safe.
 unsafe impl Send for Fonts {}
 static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
 
@@ -397,159 +416,136 @@ fn axis_values(font: &FontData, coords: &[NormalizedCoord]) -> Vec<(u32, f64)> {
     out
 }
 
-unsafe fn base_font(font: &FontData) -> CTFontRef {
+fn base_font(font: &FontData) -> Option<Owned<Font>> {
     let key = (font.data.id(), font.index);
-    if let Some(&f) = fonts().lock().unwrap().base.get(&key) {
-        return f as CTFontRef;
+    if let Some(f) = fonts().lock().unwrap().base.get(&key) {
+        return f.as_ref().map(Owned::retained);
     }
-    let mut created: CTFontRef = null();
+    let mut created: Option<Owned<Font>> = None;
     // Open the very bytes parley shaped with. CoreText lists one descriptor per face of a
     // collection, but for a variable font it lists every named instance (SF: 369, Ultralight
     // first), so the face is picked by the PostScript name skrifa reads from the default
     // instance; the collection index is the fallback. Hidden system fonts cannot be
     // created by name (".SFNS-Regular" yields Times), hence no name lookup.
     let want = postscript_name(font);
-    let bytes = font.data.data();
-    let data = CFDataCreate(null(), bytes.as_ptr(), bytes.len() as CFIndex);
-    if !data.is_null() {
-        let descs = CTFontManagerCreateFontDescriptorsFromData(data);
-        if !descs.is_null() {
-            let n = CFArrayGetCount(descs);
-            let mut by_index: CTFontRef = null();
-            for i in 0..n {
-                let f = CTFontCreateWithFontDescriptor(CFArrayGetValueAtIndex(descs, i), 12.0, null());
-                if f.is_null() {
-                    continue;
-                }
-                let ps = CTFontCopyPostScriptName(f);
-                let name = cf_to_string(ps);
-                if !ps.is_null() {
-                    CFRelease(ps);
-                }
-                if want.as_deref() == Some(name.as_str()) {
-                    created = f;
-                    break;
-                }
-                if i == font.index as CFIndex || (by_index.is_null() && i == 0) {
-                    if !by_index.is_null() {
-                        CFRelease(by_index);
-                    }
-                    by_index = f;
-                } else {
-                    CFRelease(f);
-                }
+    if let Some(descs) = data_copy(font.data.data()).and_then(|data| CTFontManagerCreateFontDescriptorsFromData(data.get())) {
+        let n = CFArrayGetCount(descs.get());
+        let mut by_index: Option<Owned<Font>> = None;
+        for i in 0..n {
+            // SAFETY: i < n, the array's count; the descriptor lives as long as the array, which `Ref` borrows.
+            let desc = unsafe { CFArrayGetValueAtIndex(descs.get(), i) };
+            let Some(f) = CTFontCreateWithFontDescriptor(desc, 12.0, None) else { continue };
+            let name = CTFontCopyPostScriptName(f.get()).map(|ps| cf_to_string(ps.get())).unwrap_or_default();
+            if want.as_deref() == Some(name.as_str()) {
+                created = Some(f);
+                break;
             }
-            if created.is_null() {
-                created = by_index;
-            } else if !by_index.is_null() {
-                CFRelease(by_index);
+            if i == font.index as CFIndex || (by_index.is_none() && i == 0) {
+                by_index = Some(f);
             }
-            CFRelease(descs);
         }
-        CFRelease(data);
+        created = created.or(by_index);
     }
-    if created.is_null() {
+    if created.is_none() {
         log::warn!("CoreText could not open font blob {} face {}", font.data.id(), font.index);
     }
-    fonts().lock().unwrap().base.insert(key, created as usize);
-    created
+    let out = created.as_ref().map(Owned::retained);
+    fonts().lock().unwrap().base.insert(key, created);
+    out
 }
 
-unsafe fn sized_font(font: &FontData, size: f32, coords: &[NormalizedCoord]) -> CTFontRef {
-    let key = FontKey { blob: font.data.id(), index: font.index, size: size.to_bits(), coords: coords.to_vec() };
-    if let Some(&f) = fonts().lock().unwrap().sized.get(&key) {
-        return f as CTFontRef;
+/// A CFData holding a copy of `bytes`.
+fn data_copy(bytes: &[u8]) -> Option<Owned<Data>> {
+    // SAFETY: the pointer and length of one slice, which CoreFoundation copies during the call.
+    unsafe { CFDataCreate(null(), bytes.as_ptr(), bytes.len() as CFIndex) }
+}
+
+fn number<T>(kind: CFIndex, value: &T) -> Option<Owned<Number>> {
+    // SAFETY: the two callers pass the type that `kind` names, read during the call.
+    unsafe { CFNumberCreate(null(), kind, std::ptr::from_ref(value).cast()) }
+}
+
+fn dictionary(keys: &[NonNull<c_void>], values: &[NonNull<c_void>]) -> Option<Owned<Dictionary>> {
+    let count = keys.len().min(values.len()) as CFIndex;
+    // SAFETY: `count` live objects in each array, retained by the dictionary through the CF type callbacks.
+    unsafe {
+        CFDictionaryCreate(null(), keys.as_ptr().cast(), values.as_ptr().cast(), count, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks)
     }
-    let base = base_font(font);
-    let mut out: CTFontRef = null();
-    if !base.is_null() {
+}
+
+fn sized_font(font: &FontData, size: f32, coords: &[NormalizedCoord]) -> Option<Owned<Font>> {
+    let key = FontKey { blob: font.data.id(), index: font.index, size: size.to_bits(), coords: coords.to_vec() };
+    if let Some(f) = fonts().lock().unwrap().sized.get(&key) {
+        return f.as_ref().map(Owned::retained);
+    }
+    let out = base_font(font).and_then(|base| {
         let axes = axis_values(font, coords);
         if axes.is_empty() {
-            out = CTFontCreateCopyWithAttributes(base, size as f64, null(), null());
-        } else {
-            let mut keys: Vec<CFNumberRef> = Vec::new();
-            let mut vals: Vec<CFNumberRef> = Vec::new();
-            for (tag, v) in &axes {
-                let t = *tag as i32;
-                keys.push(CFNumberCreate(null(), kCFNumberSInt32Type, &t as *const i32 as *const c_void));
-                vals.push(CFNumberCreate(null(), kCFNumberDoubleType, v as *const f64 as *const c_void));
-            }
-            let variation = CFDictionaryCreate(
-                null(),
-                keys.as_ptr() as *const *const c_void,
-                vals.as_ptr() as *const *const c_void,
-                keys.len() as CFIndex,
-                &kCFTypeDictionaryKeyCallBacks,
-                &kCFTypeDictionaryValueCallBacks,
-            );
-            let attr_key: CFStringRef = kCTFontVariationAttribute;
-            let attrs = CFDictionaryCreate(null(), &attr_key, &variation, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            let desc = CTFontDescriptorCreateWithAttributes(attrs);
-            out = CTFontCreateCopyWithAttributes(base, size as f64, null(), desc);
-            CFRelease(desc);
-            CFRelease(attrs);
-            CFRelease(variation);
-            for k in keys.into_iter().chain(vals) {
-                CFRelease(k);
-            }
+            return CTFontCreateCopyWithAttributes(base.get(), size as f64, None, None);
         }
-    }
+        let mut keys = Vec::new();
+        let mut vals = Vec::new();
+        for (tag, v) in &axes {
+            keys.push(number(kCFNumberSInt32Type, &(*tag as i32))?);
+            vals.push(number(kCFNumberDoubleType, v)?);
+        }
+        let raw = |n: &[Owned<Number>]| n.iter().map(|n| n.0).collect::<Vec<_>>();
+        let variation = dictionary(&raw(&keys), &raw(&vals))?;
+        // SAFETY: a constant CoreText sets before any code runs.
+        let attr_key = unsafe { kCTFontVariationAttribute };
+        let attrs = dictionary(&[attr_key], &[variation.0])?;
+        let desc = CTFontDescriptorCreateWithAttributes(attrs.get())?;
+        CTFontCreateCopyWithAttributes(base.get(), size as f64, None, Some(desc.get()))
+    });
+    let result = out.as_ref().map(Owned::retained);
     let mut cache = fonts().lock().unwrap();
     if cache.sized.len() > 4096 {
-        for (_, f) in cache.sized.drain() {
-            if f != 0 {
-                CFRelease(f as CFTypeRef);
-            }
-        }
+        cache.sized.clear();
     }
-    cache.sized.insert(key, out as usize);
-    out
+    cache.sized.insert(key, out);
+    result
 }
 
 // ───────────────────────── image cache ─────────────────────────
 
-struct Images(HashMap<u64, usize>);
+struct Images(HashMap<u64, Option<Owned<Image>>>);
+// SAFETY: CGImage objects are immutable; CoreGraphics allows their use, retain and release from any thread.
 unsafe impl Send for Images {}
 static IMAGES: OnceLock<Mutex<Images>> = OnceLock::new();
 
-unsafe fn cg_image_from_rgba(width: usize, height: usize, bytes: &[u8], bitmap_info: u32) -> CGImageRef {
-    if width == 0 || height == 0 || bytes.len() < width * height * 4 {
-        return std::ptr::null_mut();
+fn cg_image_from_rgba(width: usize, height: usize, bytes: &[u8], bitmap_info: u32) -> Option<Owned<Image>> {
+    let size = width.checked_mul(height)?.checked_mul(4)?;
+    if size == 0 {
+        return None;
     }
-    let data = CFDataCreate(null(), bytes.as_ptr(), (width * height * 4) as CFIndex);
-    let provider = CGDataProviderCreateWithCFData(data);
-    let space = CGColorSpaceCreateDeviceRGB();
-    let img = CGImageCreate(width, height, 8, 32, width * 4, space, bitmap_info, provider, null(), true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
-    CFRelease(data);
-    img
+    let data = data_copy(bytes.get(..size)?)?;
+    let provider = CGDataProviderCreateWithCFData(data.get())?;
+    let space = CGColorSpaceCreateDeviceRGB()?;
+    // SAFETY: the provider holds `size` = height rows of width * 4 bytes, as the other arguments say; no decode array.
+    unsafe { CGImageCreate(width, height, 8, 32, width * 4, space.get(), bitmap_info, provider.get(), null(), true, kCGRenderingIntentDefault) }
 }
 
-unsafe fn cached_image(image: &ImageData) -> CGImageRef {
+fn cached_image(image: &ImageData) -> Option<Owned<Image>> {
     let cache = IMAGES.get_or_init(|| Mutex::new(Images(HashMap::new())));
     let id = image.data.id();
-    if let Some(&p) = cache.lock().unwrap().0.get(&id) {
-        return p as CGImageRef;
+    if let Some(p) = cache.lock().unwrap().0.get(&id) {
+        return p.as_ref().map(Owned::retained);
     }
     let info = match (image.format, image.alpha_type) {
         (ImageFormat::Rgba8, ImageAlphaType::AlphaPremultiplied) => kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
         (ImageFormat::Rgba8, ImageAlphaType::Alpha) => kCGImageAlphaLast | kCGBitmapByteOrder32Big,
         (ImageFormat::Bgra8, ImageAlphaType::AlphaPremultiplied) => kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little,
         (ImageFormat::Bgra8, ImageAlphaType::Alpha) => kCGImageAlphaFirst | kCGBitmapByteOrder32Little,
-        _ => return std::ptr::null_mut(),
+        _ => return None,
     };
     let img = cg_image_from_rgba(image.width as usize, image.height as usize, image.data.data(), info);
+    let result = img.as_ref().map(Owned::retained);
     let mut cache = cache.lock().unwrap();
     if cache.0.len() > 256 {
-        for (_, p) in cache.0.drain() {
-            if p != 0 {
-                CGImageRelease(p as CGImageRef);
-            }
-        }
+        cache.0.clear();
     }
-    cache.0.insert(id, img as usize);
-    img
+    cache.0.insert(id, img);
+    result
 }
 
 // ───────────────────────── blurred rounded rect ─────────────────────────
@@ -595,61 +591,63 @@ fn rounded_box_shadow(rect: Rect, p: Point, sigma: f64, corner: f64) -> f64 {
     value.clamp(0.0, 1.0)
 }
 
+/// A gradient over device RGB: four colour components for every location.
+fn gradient(components: &[f64], locations: &[f64]) -> Option<Owned<CgGradient>> {
+    let space = CGColorSpaceCreateDeviceRGB()?;
+    let count = locations.len().min(components.len() / 4);
+    // SAFETY: `count` locations and 4 * `count` components are inside the slices, copied during the call.
+    unsafe { CGGradientCreateWithColorComponents(space.get(), components.as_ptr(), locations.as_ptr(), count) }
+}
+
 // ───────────────────────── the scene ─────────────────────────
 
 pub struct CgScene {
-    ctx: CGContextRef,
+    ctx: Owned<Context>,
     /// For each pushed layer: whether a transparency layer was begun.
     layers: Vec<bool>,
 }
 
 impl CgScene {
-    unsafe fn set_fill(&self, c: [f64; 4]) {
-        CGContextSetRGBFillColor(self.ctx, c[0], c[1], c[2], c[3]);
+    fn set_fill(&self, c: [f64; 4]) {
+        CGContextSetRGBFillColor(self.ctx.get(), c[0], c[1], c[2], c[3]);
     }
 
-    unsafe fn set_stroke(&self, c: [f64; 4]) {
-        CGContextSetRGBStrokeColor(self.ctx, c[0], c[1], c[2], c[3]);
+    fn set_stroke(&self, c: [f64; 4]) {
+        CGContextSetRGBStrokeColor(self.ctx.get(), c[0], c[1], c[2], c[3]);
     }
 
-    unsafe fn clip_current_path(&self, fill: Fill) {
+    fn clip_current_path(&self, fill: Fill) {
         match fill {
-            Fill::NonZero => CGContextClip(self.ctx),
-            Fill::EvenOdd => CGContextEOClip(self.ctx),
+            Fill::NonZero => CGContextClip(self.ctx.get()),
+            Fill::EvenOdd => CGContextEOClip(self.ctx.get()),
         }
     }
 
-    unsafe fn draw_gradient(&self, g: &Gradient, bbox: CGRect) {
+    fn draw_gradient(&self, g: &Gradient, bbox: CGRect) {
         let n = g.stops.len();
         if n == 0 {
             return;
         }
         if n == 1 {
             self.set_fill(rgba(g.stops[0].color.to_alpha_color::<Srgb>()));
-            let p = cg_path(&Rect::new(bbox.origin.x, bbox.origin.y, bbox.origin.x + bbox.size.width, bbox.origin.y + bbox.size.height), None);
-            CGContextBeginPath(self.ctx);
-            CGContextAddPath(self.ctx, p);
-            CGContextFillPath(self.ctx);
-            CGPathRelease(p);
+            let rect = Rect::new(bbox.origin.x, bbox.origin.y, bbox.origin.x + bbox.size.width, bbox.origin.y + bbox.size.height);
+            let Some(p) = cg_path(&rect, None) else { return };
+            CGContextBeginPath(self.ctx.get());
+            CGContextAddPath(self.ctx.get(), p.get());
+            CGContextFillPath(self.ctx.get());
             return;
         }
         let options = if g.extend == Extend::Pad { kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation } else { 0 };
         match &g.kind {
             GradientKind::Linear(l) => {
                 let (comps, locs) = Self::ramp(&g.stops);
-                let space = CGColorSpaceCreateDeviceRGB();
-                let grad = CGGradientCreateWithColorComponents(space, comps.as_ptr(), locs.as_ptr(), n);
-                CGContextDrawLinearGradient(self.ctx, grad, pt(l.start), pt(l.end), options);
-                CGGradientRelease(grad);
-                CGColorSpaceRelease(space);
+                let Some(grad) = gradient(&comps, &locs) else { return };
+                CGContextDrawLinearGradient(self.ctx.get(), grad.get(), pt(l.start), pt(l.end), options);
             }
             GradientKind::Radial(r) => {
                 let (comps, locs) = Self::ramp(&g.stops);
-                let space = CGColorSpaceCreateDeviceRGB();
-                let grad = CGGradientCreateWithColorComponents(space, comps.as_ptr(), locs.as_ptr(), n);
-                CGContextDrawRadialGradient(self.ctx, grad, pt(r.start_center), r.start_radius as f64, pt(r.end_center), r.end_radius as f64, options);
-                CGGradientRelease(grad);
-                CGColorSpaceRelease(space);
+                let Some(grad) = gradient(&comps, &locs) else { return };
+                CGContextDrawRadialGradient(self.ctx.get(), grad.get(), pt(r.start_center), r.start_radius as f64, pt(r.end_center), r.end_radius as f64, options);
             }
             GradientKind::Sweep(s) => {
                 // No native conic gradient in CG: 96 flat wedges around the centre.
@@ -678,15 +676,15 @@ impl CgScene {
                         }
                     };
                     self.set_fill(sample_stops(&g.stops, t as f32));
-                    let path = CGPathCreateMutable();
-                    CGPathMoveToPoint(path, null(), c.x, c.y);
-                    CGPathAddLineToPoint(path, null(), c.x + radius * th0.cos(), c.y + radius * th0.sin());
-                    CGPathAddLineToPoint(path, null(), c.x + radius * th1.cos(), c.y + radius * th1.sin());
+                    let Some(owned) = CGPathCreateMutable() else { return };
+                    let path = owned.get();
+                    CGPathMoveToPoint(path, None, c.x, c.y);
+                    CGPathAddLineToPoint(path, None, c.x + radius * th0.cos(), c.y + radius * th0.sin());
+                    CGPathAddLineToPoint(path, None, c.x + radius * th1.cos(), c.y + radius * th1.sin());
                     CGPathCloseSubpath(path);
-                    CGContextBeginPath(self.ctx);
-                    CGContextAddPath(self.ctx, path);
-                    CGContextFillPath(self.ctx);
-                    CGPathRelease(path);
+                    CGContextBeginPath(self.ctx.get());
+                    CGContextAddPath(self.ctx.get(), path);
+                    CGContextFillPath(self.ctx.get());
                 }
             }
         }
@@ -703,14 +701,11 @@ impl CgScene {
     }
 
     /// Draws an image brush over the current clip: image px (0,0)-(w,h) in the current user space.
-    unsafe fn draw_image_brush(&self, brush: ImageBrushRef<'_>) {
-        let img = cached_image(brush.image);
-        if img.is_null() {
-            return;
-        }
+    fn draw_image_brush(&self, brush: ImageBrushRef<'_>) {
+        let Some(img) = cached_image(brush.image) else { return };
         let (w, h) = (brush.image.width as f64, brush.image.height as f64);
         CGContextSetInterpolationQuality(
-            self.ctx,
+            self.ctx.get(),
             match brush.sampler.quality {
                 ImageQuality::Low => 1,
                 ImageQuality::Medium => 2,
@@ -718,40 +713,40 @@ impl CgScene {
             },
         );
         if brush.sampler.alpha < 1.0 {
-            CGContextSetAlpha(self.ctx, brush.sampler.alpha.clamp(0.0, 1.0) as f64);
+            CGContextSetAlpha(self.ctx.get(), brush.sampler.alpha.clamp(0.0, 1.0) as f64);
         }
         // CG images are y-up: flip the image box.
-        CGContextTranslateCTM(self.ctx, 0.0, h);
-        CGContextScaleCTM(self.ctx, 1.0, -1.0);
+        CGContextTranslateCTM(self.ctx.get(), 0.0, h);
+        CGContextScaleCTM(self.ctx.get(), 1.0, -1.0);
         let rect = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w, height: h } };
         if brush.sampler.x_extend == Extend::Repeat || brush.sampler.y_extend == Extend::Repeat {
-            CGContextDrawTiledImage(self.ctx, rect, img);
+            CGContextDrawTiledImage(self.ctx.get(), rect, img.get());
         } else {
-            CGContextDrawImage(self.ctx, rect, img);
+            CGContextDrawImage(self.ctx.get(), rect, img.get());
         }
     }
 
     /// Fills or clips the current path with `paint`; the path is already on the context.
-    unsafe fn paint_current_path(&self, fill: Fill, paint: PaintRef<'_>, brush_transform: Option<Affine>, bbox: CGRect) {
+    fn paint_current_path(&self, fill: Fill, paint: PaintRef<'_>, brush_transform: Option<Affine>, bbox: CGRect) {
         match paint {
             Paint::Solid(c) => {
                 self.set_fill(rgba(c));
                 match fill {
-                    Fill::NonZero => CGContextFillPath(self.ctx),
-                    Fill::EvenOdd => CGContextEOFillPath(self.ctx),
+                    Fill::NonZero => CGContextFillPath(self.ctx.get()),
+                    Fill::EvenOdd => CGContextEOFillPath(self.ctx.get()),
                 }
             }
             Paint::Gradient(g) => {
                 self.clip_current_path(fill);
                 if let Some(bt) = brush_transform {
-                    CGContextConcatCTM(self.ctx, cg_affine(bt));
+                    CGContextConcatCTM(self.ctx.get(), cg_affine(bt));
                 }
                 self.draw_gradient(g, bbox);
             }
             Paint::Image(img) => {
                 self.clip_current_path(fill);
                 if let Some(bt) = brush_transform {
-                    CGContextConcatCTM(self.ctx, cg_affine(bt));
+                    CGContextConcatCTM(self.ctx.get(), cg_affine(bt));
                 }
                 self.draw_image_brush(img);
             }
@@ -759,10 +754,10 @@ impl CgScene {
         }
     }
 
-    unsafe fn set_stroke_style(&self, style: &Stroke) {
-        CGContextSetLineWidth(self.ctx, style.width);
+    fn set_stroke_style(&self, style: &Stroke) {
+        CGContextSetLineWidth(self.ctx.get(), style.width);
         CGContextSetLineJoin(
-            self.ctx,
+            self.ctx.get(),
             match style.join {
                 Join::Miter => 0,
                 Join::Round => 1,
@@ -770,18 +765,35 @@ impl CgScene {
             },
         );
         CGContextSetLineCap(
-            self.ctx,
+            self.ctx.get(),
             match style.start_cap {
                 Cap::Butt => 0,
                 Cap::Round => 1,
                 Cap::Square => 2,
             },
         );
-        CGContextSetMiterLimit(self.ctx, style.miter_limit);
+        CGContextSetMiterLimit(self.ctx.get(), style.miter_limit);
         if !style.dash_pattern.is_empty() {
             let dashes: Vec<f64> = style.dash_pattern.iter().copied().collect();
-            CGContextSetLineDash(self.ctx, style.dash_offset, dashes.as_ptr(), dashes.len());
+            // SAFETY: the pointer and length of one vector, copied during the call.
+            unsafe { CGContextSetLineDash(self.ctx.get(), style.dash_offset, dashes.as_ptr(), dashes.len()) };
         }
+    }
+
+    /// Intersects the clip with `clip`, transformed; an empty clip stays unchanged when no path could be made.
+    fn clip_to(&self, fill: Fill, transform: Affine, clip: &impl Shape) {
+        let Some(path) = cg_path(clip, Some(transform)) else { return };
+        CGContextBeginPath(self.ctx.get());
+        CGContextAddPath(self.ctx.get(), path.get());
+        self.clip_current_path(fill);
+    }
+
+    /// Makes `shape` the context's path; its bounding box.
+    fn add_path(&self, shape: &impl Shape) -> Option<CGRect> {
+        let path = cg_path(shape, None)?;
+        CGContextBeginPath(self.ctx.get());
+        CGContextAddPath(self.ctx.get(), path.get());
+        Some(CGPathGetBoundingBox(path.get()))
     }
 
     fn finish(&mut self) {
@@ -807,84 +819,64 @@ impl PaintScene for CgScene {
         _backdrop_filter: Option<Arc<Filter>>,
     ) {
         let blend = blend.into();
-        unsafe {
-            CGContextSaveGState(self.ctx);
-            let path = cg_path(clip, Some(transform));
-            CGContextBeginPath(self.ctx);
-            CGContextAddPath(self.ctx, path);
-            self.clip_current_path(fill);
-            CGPathRelease(path);
-            let composite = alpha < 1.0 || !is_plain(blend);
-            if composite {
-                CGContextSetAlpha(self.ctx, alpha.clamp(0.0, 1.0) as f64);
-                CGContextSetBlendMode(self.ctx, blend_mode(blend));
-                CGContextBeginTransparencyLayer(self.ctx, null());
-            }
-            self.layers.push(composite);
+        CGContextSaveGState(self.ctx.get());
+        self.clip_to(fill, transform, clip);
+        let composite = alpha < 1.0 || !is_plain(blend);
+        if composite {
+            CGContextSetAlpha(self.ctx.get(), alpha.clamp(0.0, 1.0) as f64);
+            CGContextSetBlendMode(self.ctx.get(), blend_mode(blend));
+            CGContextBeginTransparencyLayer(self.ctx.get(), None);
         }
+        self.layers.push(composite);
     }
 
     fn push_clip_layer(&mut self, fill: Fill, transform: Affine, clip: &impl Shape) {
-        unsafe {
-            CGContextSaveGState(self.ctx);
-            let path = cg_path(clip, Some(transform));
-            CGContextBeginPath(self.ctx);
-            CGContextAddPath(self.ctx, path);
-            self.clip_current_path(fill);
-            CGPathRelease(path);
-            self.layers.push(false);
-        }
+        CGContextSaveGState(self.ctx.get());
+        self.clip_to(fill, transform, clip);
+        self.layers.push(false);
     }
 
     fn pop_layer(&mut self) {
         if let Some(composite) = self.layers.pop() {
-            unsafe {
-                if composite {
-                    CGContextEndTransparencyLayer(self.ctx);
-                }
-                CGContextRestoreGState(self.ctx);
+            if composite {
+                CGContextEndTransparencyLayer(self.ctx.get());
             }
+            CGContextRestoreGState(self.ctx.get());
         }
     }
 
     fn stroke<'a>(&mut self, style: &Stroke, transform: Affine, brush: impl Into<PaintRef<'a>>, brush_transform: Option<Affine>, shape: &impl Shape) {
         let paint: PaintRef<'a> = brush.into();
-        unsafe {
-            CGContextSaveGState(self.ctx);
-            CGContextConcatCTM(self.ctx, cg_affine(transform));
-            let path = cg_path(shape, None);
-            let bbox = CGPathGetBoundingBox(path);
-            CGContextBeginPath(self.ctx);
-            CGContextAddPath(self.ctx, path);
-            CGPathRelease(path);
-            self.set_stroke_style(style);
-            match paint {
-                Paint::Solid(c) => {
-                    self.set_stroke(rgba(c));
-                    CGContextStrokePath(self.ctx);
-                }
-                other => {
-                    CGContextReplacePathWithStrokedPath(self.ctx);
-                    self.paint_current_path(Fill::NonZero, other, brush_transform, bbox);
-                }
+        CGContextSaveGState(self.ctx.get());
+        CGContextConcatCTM(self.ctx.get(), cg_affine(transform));
+        let Some(bbox) = self.add_path(shape) else {
+            CGContextRestoreGState(self.ctx.get());
+            return;
+        };
+        self.set_stroke_style(style);
+        match paint {
+            Paint::Solid(c) => {
+                self.set_stroke(rgba(c));
+                CGContextStrokePath(self.ctx.get());
             }
-            CGContextRestoreGState(self.ctx);
+            other => {
+                CGContextReplacePathWithStrokedPath(self.ctx.get());
+                self.paint_current_path(Fill::NonZero, other, brush_transform, bbox);
+            }
         }
+        CGContextRestoreGState(self.ctx.get());
     }
 
     fn fill<'a>(&mut self, style: Fill, transform: Affine, brush: impl Into<PaintRef<'a>>, brush_transform: Option<Affine>, shape: &impl Shape) {
         let paint: PaintRef<'a> = brush.into();
-        unsafe {
-            CGContextSaveGState(self.ctx);
-            CGContextConcatCTM(self.ctx, cg_affine(transform));
-            let path = cg_path(shape, None);
-            let bbox = CGPathGetBoundingBox(path);
-            CGContextBeginPath(self.ctx);
-            CGContextAddPath(self.ctx, path);
-            CGPathRelease(path);
-            self.paint_current_path(style, paint, brush_transform, bbox);
-            CGContextRestoreGState(self.ctx);
-        }
+        CGContextSaveGState(self.ctx.get());
+        CGContextConcatCTM(self.ctx.get(), cg_affine(transform));
+        let Some(bbox) = self.add_path(shape) else {
+            CGContextRestoreGState(self.ctx.get());
+            return;
+        };
+        self.paint_current_path(style, paint, brush_transform, bbox);
+        CGContextRestoreGState(self.ctx.get());
     }
 
     fn draw_glyphs<'a, 's: 'a>(
@@ -921,33 +913,29 @@ impl PaintScene for CgScene {
         if ids.is_empty() {
             return;
         }
-        unsafe {
-            let ct = sized_font(font, font_size, normalized_coords);
-            if ct.is_null() {
-                return;
+        let Some(ct) = sized_font(font, font_size, normalized_coords) else { return };
+        CGContextSaveGState(self.ctx.get());
+        CGContextConcatCTM(self.ctx.get(), cg_affine(transform));
+        // Glyph outlines are y-up in font space and CoreText refuses a mirrored text
+        // matrix, so flip the CTM back to y-up for the run and negate the baselines.
+        // A glyph transform (synthetic italic skew) is conjugated into that space.
+        CGContextScaleCTM(self.ctx.get(), 1.0, -1.0);
+        let tm = Affine::FLIP_Y * glyph_transform.unwrap_or(Affine::IDENTITY) * Affine::FLIP_Y;
+        CGContextSetTextMatrix(self.ctx.get(), cg_affine(tm));
+        match style.into() {
+            StyleRef::Fill(_) => {
+                CGContextSetTextDrawingMode(self.ctx.get(), kCGTextFill);
+                self.set_fill(color);
             }
-            CGContextSaveGState(self.ctx);
-            CGContextConcatCTM(self.ctx, cg_affine(transform));
-            // Glyph outlines are y-up in font space and CoreText refuses a mirrored text
-            // matrix, so flip the CTM back to y-up for the run and negate the baselines.
-            // A glyph transform (synthetic italic skew) is conjugated into that space.
-            CGContextScaleCTM(self.ctx, 1.0, -1.0);
-            let tm = Affine::FLIP_Y * glyph_transform.unwrap_or(Affine::IDENTITY) * Affine::FLIP_Y;
-            CGContextSetTextMatrix(self.ctx, cg_affine(tm));
-            match style.into() {
-                StyleRef::Fill(_) => {
-                    CGContextSetTextDrawingMode(self.ctx, kCGTextFill);
-                    self.set_fill(color);
-                }
-                StyleRef::Stroke(s) => {
-                    CGContextSetTextDrawingMode(self.ctx, kCGTextStroke);
-                    self.set_stroke(color);
-                    self.set_stroke_style(s);
-                }
+            StyleRef::Stroke(s) => {
+                CGContextSetTextDrawingMode(self.ctx.get(), kCGTextStroke);
+                self.set_stroke(color);
+                self.set_stroke_style(s);
             }
-            CTFontDrawGlyphs(ct, ids.as_ptr(), positions.as_ptr(), ids.len(), self.ctx);
-            CGContextRestoreGState(self.ctx);
         }
+        // SAFETY: as many positions as glyph ids (pushed in pairs above), `ids.len()` of each, read during the call.
+        unsafe { CTFontDrawGlyphs(ct.get(), ids.as_ptr(), positions.as_ptr(), ids.len(), self.ctx.get()) };
+        CGContextRestoreGState(self.ctx.get());
     }
 
     fn draw_box_shadow(&mut self, transform: Affine, rect: Rect, brush: Color, radius: f64, std_dev: f64) {
@@ -985,20 +973,14 @@ impl PaintScene for CgScene {
                 px[o + 3] = (a * 255.0 + 0.5) as u8;
             }
         }
-        unsafe {
-            let img = cg_image_from_rgba(w, h, &px, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            if img.is_null() {
-                return;
-            }
-            CGContextSaveGState(self.ctx);
-            CGContextConcatCTM(self.ctx, cg_affine(transform));
-            CGContextTranslateCTM(self.ctx, x0, y0 + h as f64);
-            CGContextScaleCTM(self.ctx, 1.0, -1.0);
-            CGContextSetInterpolationQuality(self.ctx, 1);
-            CGContextDrawImage(self.ctx, CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w as f64, height: h as f64 } }, img);
-            CGContextRestoreGState(self.ctx);
-            CGImageRelease(img);
-        }
+        let Some(img) = cg_image_from_rgba(w, h, &px, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) else { return };
+        CGContextSaveGState(self.ctx.get());
+        CGContextConcatCTM(self.ctx.get(), cg_affine(transform));
+        CGContextTranslateCTM(self.ctx.get(), x0, y0 + h as f64);
+        CGContextScaleCTM(self.ctx.get(), 1.0, -1.0);
+        CGContextSetInterpolationQuality(self.ctx.get(), 1);
+        CGContextDrawImage(self.ctx.get(), CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w as f64, height: h as f64 } }, img.get());
+        CGContextRestoreGState(self.ctx.get());
     }
 }
 
@@ -1037,14 +1019,18 @@ impl ImageRenderer for CgImageRenderer {
             return;
         }
         buffer[..w * h * 4].fill(0);
-        unsafe {
-            let space = CGColorSpaceCreateDeviceRGB();
-            let ctx = CGBitmapContextCreate(buffer.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            CGColorSpaceRelease(space);
-            if ctx.is_null() {
-                log::error!("CGBitmapContextCreate failed for {w}×{h}");
-                return;
-            }
+        let Some(space) = CGColorSpaceCreateDeviceRGB() else { return };
+        // SAFETY: `buffer` holds h rows of w * 4 bytes (checked above) and outlives the context, which is dropped with
+        // `scene` before this function returns.
+        let ctx = unsafe {
+            CGBitmapContextCreate(buffer.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space.get(), kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big)
+        };
+        let Some(owned) = ctx else {
+            log::error!("CGBitmapContextCreate failed for {w}×{h}");
+            return;
+        };
+        {
+            let ctx = owned.get();
             // y-down like the scene; text the way UIKit/AppKit layers draw it: grayscale
             // antialiasing, subpixel positioning, no LCD smoothing on a transparent bitmap.
             CGContextTranslateCTM(ctx, 0.0, h as f64);
@@ -1057,28 +1043,17 @@ impl ImageRenderer for CgImageRenderer {
             CGContextSetShouldSubpixelPositionFonts(ctx, true);
             CGContextSetAllowsFontSubpixelQuantization(ctx, false);
             CGContextSetShouldSubpixelQuantizeFonts(ctx, false);
-            let mut scene = CgScene { ctx, layers: Vec::new() };
-            draw_fn(&mut scene);
-            scene.finish();
-            CGContextRelease(ctx);
         }
+        let mut scene = CgScene { ctx: owned, layers: Vec::new() };
+        draw_fn(&mut scene);
+        scene.finish();
     }
 }
 
 /// Diagnostics: what CoreText calls the face behind a parley font (None when it could not be opened).
 pub fn coretext_name(font: &FontData) -> Option<String> {
-    unsafe {
-        let f = base_font(font);
-        if f.is_null() {
-            return None;
-        }
-        let ps = CTFontCopyPostScriptName(f);
-        let s = cf_to_string(ps);
-        if !ps.is_null() {
-            CFRelease(ps);
-        }
-        Some(s)
-    }
+    let f = base_font(font)?;
+    Some(CTFontCopyPostScriptName(f.get()).map(|ps| cf_to_string(ps.get())).unwrap_or_default())
 }
 
 #[cfg(test)]

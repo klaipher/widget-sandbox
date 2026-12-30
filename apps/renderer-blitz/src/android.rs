@@ -45,7 +45,8 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_create(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_destroy(_env: JNIEnv, _c: JClass, handle: jlong) {
     if handle != 0 {
-        unsafe { drop(Box::from_raw(handle as *mut Renderer)) };
+        // SAFETY: a handle of `create`, destroyed once by the Java side.
+        drop(unsafe { Box::from_raw(handle as *mut Renderer) });
     }
 }
 
@@ -143,6 +144,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_fontByt
     let (ptr, len) = (data.as_ptr() as *mut u8, data.len());
     // The registry holds the blob (and its Arc'd bytes) forever; the buffer must not outlive the process either.
     std::mem::forget(blob);
+    // SAFETY: the blob is leaked above, so its `len` bytes at `ptr` live as long as the process; Java only reads them.
     unsafe { env.new_direct_byte_buffer(ptr, len) }.unwrap_or_else(|_| jni::objects::JByteBuffer::default())
 }
 
@@ -165,5 +167,11 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_render(
         Err(_) => return -1.0,
     };
     let cap = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
-    with_renderer(handle as *mut Renderer, -1.0, |r| r.render_into(ptr, cap))
+    if ptr.is_null() {
+        return -1.0;
+    }
+    with_renderer(handle as *mut Renderer, -1.0, |r| {
+        // SAFETY: the direct buffer's address and capacity; the Java side leaves it alone during the call.
+        r.render_into(unsafe { std::slice::from_raw_parts_mut(ptr, cap) })
+    })
 }

@@ -7,6 +7,8 @@
 //! so the document needs no lock. Panics are caught and reported, never
 //! unwound into the host.
 
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block)]
+
 mod net;
 mod renderer;
 mod text;
@@ -64,13 +66,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::OnceLock;
 
 /// System fonts are scanned once per process; each renderer gets a clone sharing the source cache.
-struct Fonts(blitz_dom::FontContext);
-unsafe impl Send for Fonts {}
-unsafe impl Sync for Fonts {}
+struct Fonts(std::sync::Mutex<blitz_dom::FontContext>);
 static FONTS: OnceLock<Fonts> = OnceLock::new();
 
 pub(crate) fn fonts() -> blitz_dom::FontContext {
-    FONTS.get_or_init(|| Fonts(new_font_context())).0.clone()
+    FONTS.get_or_init(|| Fonts(std::sync::Mutex::new(new_font_context()))).0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
 /// One `FontContext` per process. On iOS the colour emoji font is found (`Apple
@@ -127,6 +127,7 @@ pub(crate) fn with_renderer<T>(handle: *mut Renderer, default: T, f: impl FnOnce
     if handle.is_null() {
         return default;
     }
+    // SAFETY: a handle of twb_create not yet destroyed; the host calls one renderer from one thread at a time.
     let r = unsafe { &mut *handle };
     match catch_unwind(AssertUnwindSafe(|| f(r))) {
         Ok(v) => v,
