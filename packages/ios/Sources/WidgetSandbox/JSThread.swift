@@ -36,7 +36,7 @@ public final class JSThread: Sendable {
         func enter() {
             // A port keeps the run loop alive while there is nothing scheduled.
             RunLoop.current.add(Port(), forMode: .default)
-            guard let loop = CFRunLoopGetCurrent() else { return }
+            let loop = RunLoop.current.getCFRunLoop()
             shared.withLock { $0.runLoop = loop }
             runEarly()
             if !stopped { CFRunLoopRun() }
@@ -103,9 +103,11 @@ public final class JSThread: Sendable {
         let done = DispatchSemaphore(value: 0)
         let result = Guarded<T?>(nil)
         async { let value = block(); result.withLock { $0 = value }; done.signal() }
-        done.wait()
-        // The block ran before the signal, so there is a value: run it here only if that is ever not so.
-        return result.withLock { $0 } ?? block()
+        while true {
+            done.wait()
+            // The block stores its value before the signal; it never runs anywhere but on the thread.
+            if let value = result.withLock({ $0 }) { return value }
+        }
     }
 
     /// `@unchecked`: `cancelled` is atomic; the timer is the thread's, and the owner is set before the handle is handed out.

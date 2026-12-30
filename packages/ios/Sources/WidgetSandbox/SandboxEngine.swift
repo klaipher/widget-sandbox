@@ -2144,8 +2144,7 @@ enum IntlBridge {
         default: f.unitsStyle = .full
         }
         let unit = rawUnit.hasSuffix("s") ? String(rawUnit.dropLast()) : rawUnit
-        if value == value.rounded(), abs(value) < 1e9 {
-            let n = Int(saturating: value)
+        if abs(value) < 1e9, let n = Int(exactly: value) {
             var c = DateComponents()
             switch unit {
             case "second": c.second = n

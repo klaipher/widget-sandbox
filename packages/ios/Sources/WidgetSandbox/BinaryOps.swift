@@ -399,7 +399,7 @@ struct BinaryOpsEncoder {
         record(.element)
         words.append(id)
         field(tag, t)
-        words += [svg ? 1 : 0, Int32(clamping: attributes.count)]
+        words += [svg ? 1 : 0, Int32(exactly: attributes.count) ?? .max]
         for (k, (name, value)) in attributes.enumerated() {
             field(name, names[k])
             words.append(inline(value))

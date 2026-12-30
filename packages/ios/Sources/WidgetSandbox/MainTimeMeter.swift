@@ -34,6 +34,7 @@ public final class MainTimeMeter {
     // The statics below are the main thread's: blocks are measured and recorded there only.
     public nonisolated(unsafe) static var onServiceTrip: (() -> Void)?
 
+    // Sendable: `record` and `tripAll` run on the main thread only, and nothing else reaches these.
     private nonisolated(unsafe) static var meters: [WeakMeter] = []
     private nonisolated(unsafe) static var keys: [String: (grace: CFTimeInterval, tripped: CFTimeInterval)] = [:]
     private nonisolated(unsafe) static var serviceSlots = [CFTimeInterval](repeating: 0, count: 100)
@@ -171,6 +172,7 @@ public final class MainTimeMeter {
         return total
     }
 
+    // Sendable: the main thread's, like the slots above.
     private nonisolated(unsafe) static var serviceTripped: CFTimeInterval = -.infinity
 
     private static func chargeService(_ seconds: CFTimeInterval, now: CFTimeInterval) {

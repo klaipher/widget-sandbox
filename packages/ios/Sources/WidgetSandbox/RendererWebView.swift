@@ -12,7 +12,6 @@
 // context menu, file panels) differ per platform.
 
 public import Foundation
-import Security
 public import WebKit
 #if canImport(UIKit)
 import UIKit
@@ -44,8 +43,8 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     private let messageHandler = WeakMessageHandler()
     private var documentLoaded = false
 
-    /// An origin of its own for every document. A UUID in this form always parses; were it ever not so, the URL is one
-    /// the scheme handler and the navigation delegate refuse.
+    /// An origin of its own for every document. A UUID in this form always parses; were it ever not so, the web view gets
+    /// an empty file, never the renderer: the scheme handler serves `scheme` only.
     private static func newDocumentURL() -> URL {
         return URL(string: "\(scheme)://w-\(UUID().uuidString.lowercased())/") ?? URL(filePath: "/dev/null")
     }
@@ -322,8 +321,8 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     static func makeNonce() -> String {
-        var bytes = [UInt8](repeating: 0, count: 18)
-        _ = unsafe SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        // The system's generator cannot fail; `SecRandomCopyBytes` can, and a nonce of zeros is one a widget knows.
+        let bytes = (0..<18).map { _ in UInt8.random(in: .min ... .max) }
         return Data(bytes).base64EncodedString().replacingOccurrences(of: "[+/=]", with: "x", options: .regularExpression)
     }
 

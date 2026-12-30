@@ -34,7 +34,7 @@ public final class TrustedValidator {
 
     public let thread: JSThread
     private let ownsThread: Bool
-    private var js: QuickJSContext!
+    private var js: QuickJSContext?
     public var onDiag: (String, String) -> Void
     private var icons: IconExpansion?
 

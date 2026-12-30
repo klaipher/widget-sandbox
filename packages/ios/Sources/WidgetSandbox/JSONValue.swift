@@ -44,9 +44,8 @@ struct JSONObject {
         }
         keys.append(key)
         values.append(value)
-        if let count = index?.count {
-            index?.updateValue(keys.count - 1, forKey: key)
-            assert(index?.count == count + 1)
+        if index != nil {
+            index?[key] = keys.count - 1
         } else if keys.count > 16 {
             var map: [String: Int] = [:]
             for (i, k) in keys.enumerated() { map[k] = i }

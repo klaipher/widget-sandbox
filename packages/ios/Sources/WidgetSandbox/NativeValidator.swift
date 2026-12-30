@@ -109,25 +109,32 @@ struct NativeValidatorTables {
             self.props[name] = (type, tags)
         }
         for item in methods {
-            guard let p = item.array, p.count == 2, let name = p[0].string, let n = p[1].number else { return nil }
-            self.methods[name] = Int(saturating: n)
+            guard let p = item.array, p.count == 2, let name = p[0].string, let n = p[1].number, let count = Int(exactly: n) else { return nil }
+            self.methods[name] = count
         }
-        let numbers = limits.compactMap { $0.number }
-        guard numbers.count == 6 else { return nil }
-        maxNodes = Int(saturating: numbers[0])
-        maxText = Int(saturating: numbers[1])
-        maxAttr = Int(saturating: numbers[2])
-        maxOps = Int(saturating: numbers[3])
-        maxCanvasCommands = Int(saturating: numbers[4])
-        limbo = Int(saturating: numbers[5])
-        complexTextBudget = Int(saturating: root["complexTextBudget"]?.number ?? 0)
-        textBudget = Int(saturating: root["textBudget"]?.number ?? 0)
-        maxDocumentNodes = Int(saturating: root["documentNodes"]?.number ?? 0)
-        maxNestingDepth = Int(saturating: root["nestingDepth"]?.number ?? 0)
-        maxCssRules = Int(saturating: root["cssRules"]?.number ?? 0)
-        maxKeyframes = Int(saturating: root["keyframes"]?.number ?? 0)
-        maxLiveAnims = Int(saturating: root["liveAnims"]?.number ?? 1024)
-        maxCanvasPixels = Int(saturating: root["canvasPixels"]?.number ?? 0)
+        // A limit that is not a whole number refuses the tables: clamped, it would be no limit.
+        let numbers = limits.compactMap { item in item.number.flatMap { Int(exactly: $0) } }
+        func limit(_ key: String, _ absent: Int = 0) -> Int? {
+            guard let number = root[key]?.number else { return absent }
+            return Int(exactly: number)
+        }
+        guard numbers.count == 6, let complexText = limit("complexTextBudget"), let text = limit("textBudget"), let documentNodes = limit("documentNodes"),
+              let nesting = limit("nestingDepth"), let cssRules = limit("cssRules"), let keyframes = limit("keyframes"),
+              let liveAnims = limit("liveAnims", 1024), let canvasPixels = limit("canvasPixels") else { return nil }
+        maxNodes = numbers[0]
+        maxText = numbers[1]
+        maxAttr = numbers[2]
+        maxOps = numbers[3]
+        maxCanvasCommands = numbers[4]
+        limbo = numbers[5]
+        complexTextBudget = complexText
+        textBudget = text
+        maxDocumentNodes = documentNodes
+        maxNestingDepth = nesting
+        maxCssRules = cssRules
+        maxKeyframes = keyframes
+        maxLiveAnims = liveAnims
+        maxCanvasPixels = canvasPixels
         if case .bool(let on)? = root["stop"] { stop = on }
         if let names = strings("textAttrs") { textAttributes = Set(names) }
         if let prefixes = strings("textAttrPrefixes") { textAttributePrefixes = prefixes }
