@@ -12,7 +12,11 @@ func attempt(_ what: StaticString, file: StaticString = #fileID, line: UInt = #l
     }
 }
 
+/// Work that was cancelled is not a failure and is not written.
 func logFailure(_ what: StaticString, _ error: any Error, file: StaticString = #fileID, line: UInt = #line) {
+    if error is CancellationError {
+        return
+    }
     let error = error as NSError
     let text = "could not \(what) at \(file):\(line): \(error.domain) \(error.code)"
     os.Logger(subsystem: "failure", category: "quiet").error("\(text, privacy: .public)")
@@ -21,12 +25,9 @@ func logFailure(_ what: StaticString, _ error: any Error, file: StaticString = #
 extension FileManager {
     /// Removes the file or folder. One that is not there is not a failure.
     func removeIfPresent(at url: URL, file: StaticString = #fileID, line: UInt = #line) {
-        self.removeIfPresent(atPath: url.path(percentEncoded: false), file: file, line: line)
-    }
-
-    func removeIfPresent(atPath path: String, file: StaticString = #fileID, line: UInt = #line) {
+        // Not through the path: the one of a folder URL ends in a slash, and then a link to a folder loses the folder, not the link.
         do {
-            try self.removeItem(atPath: path)
+            try self.removeItem(at: url)
         } catch CocoaError.fileNoSuchFile {
             return
         } catch {
