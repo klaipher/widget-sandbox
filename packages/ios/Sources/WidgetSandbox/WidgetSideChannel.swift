@@ -10,7 +10,7 @@ public protocol WidgetSideChannel: AnyObject {
     /// On the engine's thread, after the sandbox bundle and before widget code.
     func install(in js: QuickJSContext)
     /// The renderer the widget draws into; a channel ignores renderers it cannot use.
-    func connect(_ renderer: Renderer)
+    func connect(_ renderer: any Renderer)
     func setVisible(_ visible: Bool)
     func destroy()
 }

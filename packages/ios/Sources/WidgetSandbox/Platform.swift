@@ -14,7 +14,7 @@ enum PlatformScreen {
     static var scale: Double { Double(UIScreen.main.scale) }
 }
 #elseif canImport(AppKit)
-import AppKit
+public import AppKit
 
 /// `UIView` on iOS, `NSView` on macOS — the type of `WidgetHost.view`.
 public typealias PlatformView = NSView

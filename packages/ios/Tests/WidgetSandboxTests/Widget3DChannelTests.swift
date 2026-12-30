@@ -41,7 +41,7 @@ final class Widget3DChannelTests: QuickJSTestCase {
         """
         let lock = NSLock()
         var made: [FakeSurface] = []
-        func makeSurface() -> Widget3DSurface {
+        func makeSurface() -> any Widget3DSurface {
             let s = FakeSurface()
             lock.withLock { made.append(s) }
             return s

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import CoreGraphics
 
 public final class WidgetBubble {
@@ -244,7 +244,7 @@ public final class WidgetBubble {
         var shell: WidgetShellPool.Shell?
         if WidgetExecutor.stayOffMain, let made = rendererFactory?(.shared, theme.colorScheme.rawValue, width) {
             rendererFactory = { _, _, _ in made }
-            if made is ScheduledRenderer {
+            if made is (any ScheduledRenderer) {
                 shell = WidgetShellPool.Shell(container: WidgetShellPool.makeContainer(made, width: width), renderer: made)
                 executor = WidgetExecutor(queue: WidgetPreparer.sharedQueue())
             }

@@ -130,6 +130,27 @@ for target in package.targets where target.type == .regular || target.type == .t
     target.swiftSettings = settings
 }
 
+// The language features Swift 7 turns on by default, and the warnings that are errors, tests included.
+for target in package.targets where (target.type == .regular || target.type == .test) && !["CQuickJS", "CQuickJSBox"].contains(target.name) {
+    var settings = target.swiftSettings ?? []
+    settings += [
+        "ExistentialAny", "InternalImportsByDefault", "MemberImportVisibility", "NonisolatedNonsendingByDefault",
+        "InferIsolatedConformances", "ImmutableWeakCaptures",
+    ].map { .enableUpcomingFeature($0) }
+    // A new use of one of these is an error. A deprecated call that stays says why at its declaration (@diagnose).
+    settings += [
+        "DeprecatedDeclaration", "ExistentialAny", "ImplicitStrongCapture", "NoUsage", "SendableClosureCaptures",
+        "UnnecessaryEffectMarker", "VariableNeverMutated",
+    ].map { .treatWarning($0, as: .error) }
+    target.swiftSettings = settings
+}
+
+// C, C++ and Objective-C: a deprecated call is an error; one that stays says why, in a pragma around it.
+for target in package.targets where ["CQuickJS", "CQuickJSBox"].contains(target.name) {
+    target.cSettings = (target.cSettings ?? []) + [.unsafeFlags(["-Werror=deprecated-declarations"])]
+    target.cxxSettings = (target.cxxSettings ?? []) + [.unsafeFlags(["-Werror=deprecated-declarations"])]
+}
+
 if optimizesDebug {
     for target in package.targets where target.type == .regular && target.name != "CQuickJS" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O"], .when(configuration: .debug))]

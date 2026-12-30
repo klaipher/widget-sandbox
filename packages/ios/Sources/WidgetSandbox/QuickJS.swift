@@ -1,7 +1,7 @@
 // What every engine behind `QuickJSContext` (QuickJSContext.swift) returns and throws. The native QuickJS engine
 // that used to live here is in the WidgetSandboxQuickJS target (NativeQuickJS.swift), which WidgetSandbox does not link.
 
-import Foundation
+public import Foundation
 
 public enum QuickJSError: Error, CustomStringConvertible {
     case exception(String)

@@ -3,7 +3,7 @@
 // what it reports (actions, storage commits, gesture claims, requests to the
 // bot). The checks behind them are SdkPolicy.swift.
 
-import Foundation
+public import Foundation
 
 /// The client's own `<button>` (docs/sdk-v1.md §2.4); every field optional, the template's defaults stand for the rest.
 /// Passed to the renderer as given: the renderer core keeps only values that match each token's grammar

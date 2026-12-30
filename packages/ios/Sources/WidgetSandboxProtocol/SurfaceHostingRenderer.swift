@@ -1,5 +1,5 @@
-import Foundation
-import QuartzCore
+public import Foundation
+public import QuartzCore
 
 public protocol SurfaceHostingRenderer: AnyObject {
     var surfaceLayer: ((String) -> CALayer?)? { get set }

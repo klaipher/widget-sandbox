@@ -10,9 +10,9 @@
 // `RendererPool` keeps renderer documents loaded ahead of time so a bubble
 // that scrolls in gets a web view whose page already announced `ready`.
 
-import Foundation
+public import Foundation
 import QuartzCore
-import WebKit
+public import WebKit
 
 public final class RendererEnvironment: NSObject, WKScriptMessageHandler {
     public static let shared = RendererEnvironment()
@@ -105,7 +105,7 @@ final class SharedSchemeHandler: NSObject, WKURLSchemeHandler {
         documents.removeValue(forKey: url)
     }
 
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url, let doc = documents[url], doc.owner?.webView === webView else {
             let url = urlSchemeTask.request.url?.absoluteString ?? ""
             // The web view that asked is known; the owner of *that* view gets the diagnostic.
@@ -126,7 +126,7 @@ final class SharedSchemeHandler: NSObject, WKURLSchemeHandler {
         urlSchemeTask.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 }
 
 extension RendererEnvironment {
@@ -159,7 +159,7 @@ public final class RendererPool {
     private var resetting: [ObjectIdentifier: RendererWebView] = [:]
     public var resettingCount: Int { resetting.count }
     private var observer: CFRunLoopObserver?
-    private var pressureSource: DispatchSourceMemoryPressure?
+    private var pressureSource: any DispatchSourceMemoryPressure?
     private var pressureUntil: CFTimeInterval = 0
 
     public var count: Int { idle.count }

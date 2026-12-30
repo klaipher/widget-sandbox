@@ -4,7 +4,7 @@
 // host asks for its renderer goes through one of these; the host never checks ops itself.
 
 import Foundation
-import WidgetSandboxProtocol
+public import WidgetSandboxProtocol
 
 public protocol WidgetValidator: AnyObject {
     var onDiag: (String, String) -> Void { get set }
@@ -52,10 +52,10 @@ public enum WidgetValidators {
         get { factoryHook.withLock { $0 } }
         set { factoryHook.withLock { $0 = newValue } }
     }
-    public typealias Factory = (_ theme: String, _ resources: SandboxResources, _ shared: Bool, _ onDiag: @escaping (String, String) -> Void) -> WidgetValidator
+    public typealias Factory = (_ theme: String, _ resources: SandboxResources, _ shared: Bool, _ onDiag: @escaping (String, String) -> Void) -> any WidgetValidator
     private static let factoryHook = Guarded<Factory?>(nil)
 
-    static func make(theme: String, resources: SandboxResources, shared: Bool, onDiag: @escaping (String, String) -> Void) -> WidgetValidator {
+    static func make(theme: String, resources: SandboxResources, shared: Bool, onDiag: @escaping (String, String) -> Void) -> any WidgetValidator {
         if let factory {
             return factory(theme, resources, shared, onDiag)
         }

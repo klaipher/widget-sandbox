@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import Synchronization
 import CoreGraphics
 import QuartzCore
@@ -156,7 +156,7 @@ public protocol WidgetFeedSpace: AnyObject {
 
 public final class WidgetFeedSlot {
     public let id: Int
-    public weak var space: WidgetFeedSpace?
+    public weak var space: any WidgetFeedSpace?
     public var locate: (() -> CGRect?)?
     public var create: (() -> Bool)?
     public var drop: (() -> Void)?
@@ -223,8 +223,8 @@ public final class WidgetFeed {
     }
 
     private final class WeakSpace {
-        weak var space: WidgetFeedSpace?
-        init(_ space: WidgetFeedSpace) { self.space = space }
+        weak var space: any WidgetFeedSpace?
+        init(_ space: any WidgetFeedSpace) { self.space = space }
     }
 
     private var spaces: [ObjectIdentifier: WeakSpace] = [:]
@@ -239,7 +239,7 @@ public final class WidgetFeed {
 
     public init() {}
 
-    private var pressureSource: DispatchSourceMemoryPressure?
+    private var pressureSource: any DispatchSourceMemoryPressure?
     public private(set) var pressureUntil: CFTimeInterval = 0
     public private(set) var pressureEvents = 0
 
@@ -277,7 +277,7 @@ public final class WidgetFeed {
         return policy
     }
 
-    public func isPaused(_ space: WidgetFeedSpace) -> Bool {
+    public func isPaused(_ space: any WidgetFeedSpace) -> Bool {
         return paused.contains(ObjectIdentifier(space))
     }
 
@@ -349,7 +349,7 @@ public final class WidgetFeed {
         }
     }
 
-    public func attach(_ space: WidgetFeedSpace) {
+    public func attach(_ space: any WidgetFeedSpace) {
         let key = ObjectIdentifier(space)
         if spaces[key]?.space == nil {
             spaces[key] = WeakSpace(space)
@@ -357,7 +357,7 @@ public final class WidgetFeed {
         }
     }
 
-    public func detach(_ space: WidgetFeedSpace) {
+    public func detach(_ space: any WidgetFeedSpace) {
         spaces.removeValue(forKey: ObjectIdentifier(space))
         setNeedsUpdate()
     }

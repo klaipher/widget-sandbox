@@ -182,7 +182,7 @@ final class NativeValidator {
     }
 
     let tables: NativeValidatorTables
-    weak var oracle: NativeValidatorOracle?
+    weak var oracle: any NativeValidatorOracle?
     var diag: (String, String) -> Void
     let intern = BinaryInternTable()
 
@@ -196,7 +196,7 @@ final class NativeValidator {
     private var styleCacheSize = 0
     var liveAnims = Set<Double>()
 
-    init(tables: NativeValidatorTables, oracle: NativeValidatorOracle?, diag: @escaping (String, String) -> Void) {
+    init(tables: NativeValidatorTables, oracle: any NativeValidatorOracle?, diag: @escaping (String, String) -> Void) {
         self.tables = tables
         self.oracle = oracle
         self.diag = diag

@@ -13,8 +13,8 @@
 // Order: the channel delivers the sink's calls in the order the engine made them; the client engine hands them to its
 // delegate on its own queue in that order (a query waits for everything before it).
 
-import Foundation
-import WidgetSandboxProtocol
+public import Foundation
+public import WidgetSandboxProtocol
 
 public enum SandboxRemoteOutcome: Equatable {
     case answer(String?)
@@ -41,7 +41,7 @@ public enum SandboxRemoteOutcome: Equatable {
 /// Host → engine, for a client-mode engine. Calls come in the host's order from the engine's queue; a transport keeps
 /// that order and never blocks on the engine's process (everything here is asynchronous).
 public protocol SandboxRemoteChannel: AnyObject {
-    func attach(_ sink: SandboxRemoteSink)
+    func attach(_ sink: any SandboxRemoteSink)
     func prewarm(features: Set<String>)
     func start(html: String, config: SandboxConfig)
     func event(_ json: String)
@@ -92,7 +92,7 @@ public protocol SandboxRemoteSink: AnyObject {
 /// The engine's side: one real engine for one client-mode engine, its delegate relayed to `sink`.
 public final class SandboxRemoteServer: SandboxEngineDelegate {
     public let engine: SandboxEngine
-    private let sink: SandboxRemoteSink
+    private let sink: any SandboxRemoteSink
     private struct Requests {
         var next = 0
         var pending: [Int: WidgetRequestCompletion] = [:]
@@ -102,7 +102,7 @@ public final class SandboxRemoteServer: SandboxEngineDelegate {
     private var taskDepth = 0
     private var announcedDepth = 0
 
-    public init(sink: SandboxRemoteSink, features: Set<String>, resources: SandboxResources = .shared, backend: QuickJSBackend = .default) {
+    public init(sink: any SandboxRemoteSink, features: Set<String>, resources: SandboxResources = .shared, backend: QuickJSBackend = .default) {
         self.sink = sink
         engine = SandboxEngine(resources: resources, features: features, backend: backend)
         engine.delegate = self
@@ -221,7 +221,7 @@ public final class SandboxLoopbackChannel: SandboxRemoteChannel {
         self.backend = backend
     }
 
-    public func attach(_ sink: SandboxRemoteSink) {
+    public func attach(_ sink: any SandboxRemoteSink) {
         server = SandboxRemoteServer(sink: sink, features: features, resources: resources, backend: backend)
     }
 

@@ -13,7 +13,7 @@
 
 import Foundation
 import Synchronization
-import WidgetSandboxProtocol
+public import WidgetSandboxProtocol
 
 public final class TrustedValidator {
     /// One thread for every validator that asks for it (see the header).

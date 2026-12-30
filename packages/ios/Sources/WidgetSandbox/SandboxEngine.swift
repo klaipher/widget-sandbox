@@ -6,9 +6,9 @@
 // Everything that comes out of the context is UNTRUSTED: the delegate must
 // pass it through the validator before it reaches the renderer.
 
-import Foundation
+public import Foundation
 import Synchronization
-import WidgetSandboxProtocol
+public import WidgetSandboxProtocol
 import QuartzCore
 
 /// Mirrors `SandboxPolicy` in src/shared/protocol.ts. `strict` (the default everywhere): the link calls and copyText
@@ -161,10 +161,10 @@ public final class SandboxEngine {
     private var decodingRemoteCallback = false
     private let remoteCallbacks = RemoteCallbackBudget()
     public let queue = JSThread(name: "widget.sandbox")
-    private struct WeakDelegate { weak var value: SandboxEngineDelegate? }
+    private struct WeakDelegate { weak var value: any SandboxEngineDelegate? }
     private let delegateState = Guarded(WeakDelegate())
     /// Set on the owner's thread, read on the JS thread.
-    public var delegate: SandboxEngineDelegate? {
+    public var delegate: any SandboxEngineDelegate? {
         get { delegateState.withLock { $0.value } }
         set {
             delegateState.withLock { $0.value = newValue }
@@ -177,7 +177,7 @@ public final class SandboxEngine {
     private var html = ""
     public private(set) var config: SandboxConfig
     private let resources: SandboxResources
-    private let remote: SandboxRemoteChannel?
+    private let remote: any SandboxRemoteChannel?
     private var remoteClient: SandboxRemoteClient?
     private var grants: [(gesture: Int, atMs: Double)] = []
     private var grantConsumed = 0
@@ -185,11 +185,11 @@ public final class SandboxEngine {
     private var pendingDeath: String?
 
     /// Set by a host whose engines run in another process: `make` builds client-mode engines through it.
-    public static var remoteChannelFactory: ((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)? {
+    public static var remoteChannelFactory: ((Set<String>, QuickJSBackend) -> any SandboxRemoteChannel)? {
         get { remoteChannelHook.withLock { $0 } }
         set { remoteChannelHook.withLock { $0 = newValue } }
     }
-    private static let remoteChannelHook = Guarded<((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)?>(nil)
+    private static let remoteChannelHook = Guarded<((Set<String>, QuickJSBackend) -> any SandboxRemoteChannel)?>(nil)
 
     /// Side channels get the engine's QuickJS context, which a remote engine does not have; they only work in builds
     /// that install them (`Widget3DChannel`), and only such hosts keep their engine in process.
@@ -322,7 +322,7 @@ public final class SandboxEngine {
     }
 
     /// A client-mode engine: no runtime here, the widget runs behind `remote` (RemoteEngine.swift).
-    public init(remote: SandboxRemoteChannel, features: Set<String> = [], backend: QuickJSBackend = .default) {
+    public init(remote: any SandboxRemoteChannel, features: Set<String> = [], backend: QuickJSBackend = .default) {
         self.resources = .shared
         self.backend = backend
         self.runtimeFeatures = features
@@ -1250,7 +1250,7 @@ public final class SandboxEngine {
         queue.async { self.js = nil }
     }
 
-    private func handleError(_ error: Error, where location: String) {
+    private func handleError(_ error: any Error, where location: String) {
         let text = (error as? QuickJSError)?.description ?? String(describing: error)
         if case .engineFault(let reason)? = error as? QuickJSError { return kill("Engine fault: \(reason) (\(location))") }
         if js?.interrupted == true, let hit = queryLimitHit {
@@ -1559,7 +1559,7 @@ extension SandboxEngine {
         queue.async { lease.perform(block) }
     }
 
-    private func clientDeliver(bytes: Int = 256, _ block: @escaping (SandboxEngineDelegate) -> Void) {
+    private func clientDeliver(bytes: Int = 256, _ block: @escaping (any SandboxEngineDelegate) -> Void) {
         clientEnqueue(bytes: bytes) {
             guard !self.dead, let delegate = self.delegate else { return }
             block(delegate)

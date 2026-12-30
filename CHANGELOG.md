@@ -4,6 +4,10 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- **Swift 7 upcoming features** (2026-12-30): the Swift targets and their tests turn on `ExistentialAny`,
+  `InternalImportsByDefault`, `MemberImportVisibility`, `NonisolatedNonsendingByDefault`, `InferIsolatedConformances` and
+  `ImmutableWeakCaptures`; a new use of a deprecated call and six other clean diagnostic groups is an error, also a
+  deprecated call in C and C++. Sources say `any` and `public import`; the public symbols are the same as before.
 - **Rust** (2026-12-30): the engine's C interface states why each unsafe block holds, one operation a block, under
   clippy lints, and refuses a length over `isize::MAX`. `apps/renderer-blitz` (a prototype, in no app) is on edition
   2024, with `serde` 1.0.230, `serde_json` 1.0.157 and `url` 2.5.9.

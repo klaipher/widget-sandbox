@@ -11,6 +11,14 @@ Apart from the changes below and these records, the tree is `914a5012` (its `pac
 `packages/quickjs-box`) with `d010eb0c`'s Swift and JS work and `8cc07581`'s fixes merged in, and in `packages/desktop` the
 engine switch of `8cc07581` re-added on top (see "Merged 2026-12-07").
 
+### Swift 7 upcoming features
+- What: six upcoming features on every Swift target and test, the clean diagnostic groups as errors (`Package.swift`);
+  explicit `any` and `public import` in the sources.
+- Upstream: no. A merge that brings upstream Swift code needs `any`, an import of every module whose members it uses
+  and `public import` where the public API needs the module; a `public extension` of an imported type without it makes
+  the members internal without a diagnostic. A new `nonisolated async` function that must leave the caller's actor is
+  `@concurrent`.
+
 ### Foundation hour cycles
 
 The Swift Intl bridge uses `Locale.Components.hourCycle` to preserve the requested calendar and numbering system when

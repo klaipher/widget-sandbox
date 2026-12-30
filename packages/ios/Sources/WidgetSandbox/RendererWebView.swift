@@ -11,9 +11,9 @@
 // shared, only the view-level knobs (background, colour scheme, scrolling,
 // context menu, file panels) differ per platform.
 
-import Foundation
+public import Foundation
 import Security
-import WebKit
+public import WebKit
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -269,10 +269,10 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         decisionHandler(navigationResponse.response.url == documentURL ? .allow : .cancel)
     }
 
-    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         onDiag?("renderer", "document load failed: \(error.localizedDescription)")
     }
-    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         onDiag?("renderer", "navigation failed: \(error.localizedDescription)")
     }
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -352,7 +352,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         if ruleListCompiling { return }
         ruleListCompiling = true
         let store = WKContentRuleListStore.default()!
-        let finish = { (list: WKContentRuleList?, error: Error?, source: String) in
+        let finish = { (list: WKContentRuleList?, error: any Error?, source: String) in
             DispatchQueue.main.async {
                 cachedRuleList = list
                 ruleListCompiling = false
@@ -401,7 +401,7 @@ final class RendererSchemeHandler: NSObject, WKURLSchemeHandler {
         self.csp = csp
     }
 
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url, url == documentURL else {
             onBlocked?(urlSchemeTask.request.url?.absoluteString ?? "")
             urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
@@ -421,12 +421,12 @@ final class RendererSchemeHandler: NSObject, WKURLSchemeHandler {
         urlSchemeTask.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 }
 
 /// Breaks the retain cycle WKUserContentController ↔ handler.
 private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WKScriptMessageHandler?
+    weak var target: any WKScriptMessageHandler?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(userContentController, didReceive: message)
     }

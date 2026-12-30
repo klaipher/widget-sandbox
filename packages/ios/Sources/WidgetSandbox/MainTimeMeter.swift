@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import QuartzCore
 
 /// Main-thread CPU time spent on behalf of one widget (its renderer, engine and validator output). Every block a widget

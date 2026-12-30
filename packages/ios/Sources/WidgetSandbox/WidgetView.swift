@@ -1,7 +1,8 @@
 // SwiftUI wrapper: a chat-bubble-sized widget whose height follows the content.
 // One struct per UI framework; the model below is shared.
 
-import SwiftUI
+public import SwiftUI
+public import Combine
 
 #if canImport(UIKit)
 @available(iOS 13.0, *)

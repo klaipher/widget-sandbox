@@ -5,13 +5,13 @@
 // Mirrors src/host/widget-host.ts. All public API is main-thread.
 // iOS and macOS share this file; `PlatformView` is UIView or NSView.
 
-import Foundation
+public import Foundation
 import Synchronization
-import WidgetSandboxProtocol
+public import WidgetSandboxProtocol
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
-import AppKit
+public import AppKit
 #endif
 
 public struct WidgetDiagnostics {
@@ -99,7 +99,7 @@ public final class WidgetHost: SandboxEngineDelegate {
         /// (docs/decisions.md, "QuickJS in a wasm2c box"). The validator's engine is always native.
         public var engine: QuickJSBackend = .default
         /// Side channels next to the DOM protocol, one fresh instance per host (e.g. the twidget kit's 3D surfaces).
-        public var sideChannels: [() -> WidgetSideChannel] = []
+        public var sideChannels: [() -> any WidgetSideChannel] = []
         /// Build the QuickJS runtime and evaluate the sandbox bundle while the renderer document is still loading, instead of after `ready`.
         public var parallelBoot = false
         /// Run the widget's own scripts as soon as the host exists instead of after the renderer's `ready`; queries made before the renderer loads wait for it.
@@ -150,7 +150,7 @@ public final class WidgetHost: SandboxEngineDelegate {
     private let publication = Guarded(Publication())
     public var diagnostics: WidgetDiagnostics { publication.withLock { $0.diagnostics } }
     public let executor: WidgetExecutor
-    public var rendererObject: Renderer { renderer }
+    public var rendererObject: any Renderer { renderer }
     public var onChange: ((WidgetDiagnostics) -> Void)?
     /// Called on the host's executor with every change, before the coalesced main-thread `onChange`.
     public var onChangeOnExecutor: ((WidgetDiagnostics) -> Void)?
@@ -197,9 +197,9 @@ public final class WidgetHost: SandboxEngineDelegate {
     public var stoppedLabel = "Widget stopped"
 
     private let engine: SandboxEngine
-    private let sideChannels: [WidgetSideChannel]
-    private let validator: WidgetValidator
-    private let renderer: Renderer
+    private let sideChannels: [any WidgetSideChannel]
+    private let validator: any WidgetValidator
+    private let renderer: any Renderer
     private let options: Options
     /// What the engine boots with; `setData` before the engine starts updates its data. Executor only after init.
     private var config: SandboxConfig
@@ -328,7 +328,7 @@ public final class WidgetHost: SandboxEngineDelegate {
         }
         diagSink = { [weak self] k, d in self?.diag(k, d) }
         renderer.onDiag = { [weak self] k, d in self?.diag(k, d) }
-        if let scheduled = renderer as? ScheduledRenderer {
+        if let scheduled = renderer as? (any ScheduledRenderer) {
             scheduled.schedule = { [weak executor] block in executor?.async(block) }
             scheduled.scheduleAfter = { [weak executor] seconds, block in executor?.after(seconds, block) }
             scheduled.isOnExecutor = { [weak executor] in executor?.isCurrent ?? Thread.isMainThread }
@@ -361,8 +361,8 @@ public final class WidgetHost: SandboxEngineDelegate {
         publish()
         engine.delegate = self
         renderer.onMessage = { [weak self] json in self?.onRenderer(json) }
-        (renderer as? ParsedMessageRenderer)?.onParsedMessage = { [weak self] msg, encoded in self?.onRenderer(message: msg, encoded: encoded) }
-        if let timed = renderer as? MainTimedRenderer {
+        (renderer as? (any ParsedMessageRenderer))?.onParsedMessage = { [weak self] msg, encoded in self?.onRenderer(message: msg, encoded: encoded) }
+        if let timed = renderer as? (any MainTimedRenderer) {
             let meter = MainTimeMeter(label: "widget", key: options.meterKey)
             meter.onTrip = { [weak self] in self?.mainTimeTripped() }
             timed.mainMeter = meter
@@ -560,7 +560,7 @@ public final class WidgetHost: SandboxEngineDelegate {
         sideChannels.forEach { $0.destroy() }
         pendingToRenderer.removeAll()
         renderer.onMessage = nil
-        (renderer as? ParsedMessageRenderer)?.onParsedMessage = nil
+        (renderer as? (any ParsedMessageRenderer))?.onParsedMessage = nil
         renderer.onDiag = nil
         if options.pools, options.recyclesRenderers, let web = renderer as? RendererWebView {
             unsafe RendererPool.shared.recycle(web)
@@ -621,7 +621,7 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     private func mainTimeTripped() {
         die(Self.mainTimeReason)
-        (renderer as? MainTimedRenderer)?.mainTimeTripped(Self.mainTimeReason)
+        (renderer as? (any MainTimedRenderer))?.mainTimeTripped(Self.mainTimeReason)
     }
 
     private func inOrder(_ block: @escaping () -> Void) {
@@ -629,12 +629,12 @@ public final class WidgetHost: SandboxEngineDelegate {
     }
 
     public func engineTaskStarted(_ engine: SandboxEngine) {
-        guard renderer is TaskRenderer else { return }
+        guard renderer is (any TaskRenderer) else { return }
         inOrder { self.toRenderer(.beginTask) }
     }
 
     public func engineTaskCompleted(_ engine: SandboxEngine) {
-        guard renderer is TaskRenderer else { return }
+        guard renderer is (any TaskRenderer) else { return }
         inOrder { self.toRenderer(.endTask) }
     }
 
@@ -1111,8 +1111,8 @@ public final class WidgetHost: SandboxEngineDelegate {
         switch message {
         case .json(let json): renderer.send(json)
         case .ops(let ops): renderer.send(ops: ops)
-        case .beginTask: (renderer as? TaskRenderer)?.beginTask()
-        case .endTask: (renderer as? TaskRenderer)?.endTask()
+        case .beginTask: (renderer as? (any TaskRenderer))?.beginTask()
+        case .endTask: (renderer as? (any TaskRenderer))?.endTask()
         }
     }
 
@@ -1263,7 +1263,7 @@ final class WidgetContainerView: NSView {
     // Set by the host before the view is in a window, read on the main thread.
     nonisolated(unsafe) var onWindowChange: ((Bool) -> Void)?
     // Main thread only; deinit reads it when the view is gone.
-    private nonisolated(unsafe) var occlusionObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var occlusionObserver: any NSObjectProtocol?
     /// `occlusionState` is trusted once the window server has reported on this
     /// window at all (a notification, or `.visible` seen). A process that never
     /// finishes launching NSApplication — the xctest runner — gets no occlusion

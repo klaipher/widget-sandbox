@@ -1,5 +1,6 @@
 import XCTest
 @testable import WidgetSandbox
+import WebKit
 
 final class RendererReuseTests: QuickJSTestCase {
     @MainActor

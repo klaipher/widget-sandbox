@@ -9,7 +9,7 @@
 // dedicated Thread with `stackSize` bytes, and the QuickJS limit stays well
 // under it, which turns any overflow into a catchable RangeError.
 
-import Foundation
+public import Foundation
 import Synchronization
 
 public final class JSThread: Sendable {

@@ -9,7 +9,7 @@
 // dies with the widget. A validator never ran untrusted code, so recycling it
 // is `__twValidator.create()` again in the same context.
 
-import Foundation
+public import Foundation
 import QuartzCore
 
 public final class EnginePool: Sendable {
@@ -131,7 +131,7 @@ public final class ValidatorPool: Sendable {
         var targetSize = 0
         var resources: SandboxResources = .shared
         var created = 0, taken = 0, hits = 0, recycled = 0
-        var idle: [WidgetValidator] = []
+        var idle: [any WidgetValidator] = []
         var refillScheduled = false
     }
     private let state = Guarded(State())
@@ -159,8 +159,8 @@ public final class ValidatorPool: Sendable {
         refill()
     }
 
-    public func take(theme: String) -> WidgetValidator? {
-        let taken: WidgetValidator? = state.withLock { state in
+    public func take(theme: String) -> any WidgetValidator? {
+        let taken: any WidgetValidator? = state.withLock { state in
             state.taken += 1
             state.idle.removeAll { !$0.isAlive }
             let taken = state.idle.popLast()
@@ -189,7 +189,7 @@ public final class ValidatorPool: Sendable {
     /// Back into the pool with a fresh instance (the previous widget's node model
     /// is gone): cheaper than a new context, so the pool holds up to twice its
     /// target of recycled validators.
-    public func recycle(_ validator: WidgetValidator) {
+    public func recycle(_ validator: any WidgetValidator) {
         guard validator.isAlive, count < max(targetSize * 2, 1) else { return }
         validator.perform { [self] in
             validator.onDiag = { _, _ in }

@@ -1,5 +1,5 @@
-import Foundation
-import QuartzCore
+public import Foundation
+public import QuartzCore
 import WidgetSandboxProtocol
 
 @safe public struct Widget3DBytes {
@@ -65,7 +65,7 @@ public protocol Widget3DSurface: AnyObject {
 public protocol Widget3DBackend: AnyObject {
     var isAvailable: Bool { get }
     var adapterSource: String? { get }
-    func makeSurface() -> Widget3DSurface
+    func makeSurface() -> any Widget3DSurface
 }
 
 public final class Widget3DChannel: WidgetSideChannel {
@@ -78,17 +78,17 @@ public final class Widget3DChannel: WidgetSideChannel {
     public static let maxToken = 1_000_000
 
     public var onDiag: ((String, String) -> Void)?
-    private let backend: Widget3DBackend
+    private let backend: any Widget3DBackend
     private struct State {
-        var surfaces: [Int: Widget3DSurface] = [:]
+        var surfaces: [Int: any Widget3DSurface] = [:]
         var layers: [Int: CALayer] = [:]
         var visible = true
         var destroyed = false
-        weak var renderer: SurfaceHostingRenderer?
+        weak var renderer: any SurfaceHostingRenderer?
     }
     private let state = Guarded(State())
 
-    public init(backend: Widget3DBackend, maxSurfaces: Int = Widget3DChannel.defaultMaxSurfaces, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall) {
+    public init(backend: any Widget3DBackend, maxSurfaces: Int = Widget3DChannel.defaultMaxSurfaces, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall) {
         self.backend = backend
         self.maxSurfaces = max(0, min(maxSurfaces, Widget3DChannel.defaultMaxSurfaces * 4))
         self.maxBytesPerCall = max(0, min(maxBytesPerCall, Widget3DChannel.defaultMaxBytesPerCall))
@@ -102,7 +102,7 @@ public final class Widget3DChannel: WidgetSideChannel {
         state.withLock { $0.surfaces.count }
     }
 
-    public func surface(_ token: Int) -> Widget3DSurface? {
+    public func surface(_ token: Int) -> any Widget3DSurface? {
         state.withLock { $0.surfaces[token] }
     }
 
@@ -192,8 +192,8 @@ public final class Widget3DChannel: WidgetSideChannel {
         }
     }
 
-    public func connect(_ renderer: Renderer) {
-        guard let renderer = renderer as? SurfaceHostingRenderer else {
+    public func connect(_ renderer: any Renderer) {
+        guard let renderer = renderer as? (any SurfaceHostingRenderer) else {
             return
         }
         let connected = state.withLock { state in
@@ -264,7 +264,7 @@ public final class Widget3DChannel: WidgetSideChannel {
     }
 
     public func destroy() {
-        let taken: (surfaces: [Widget3DSurface], layers: [CALayer], renderer: SurfaceHostingRenderer?)? = state.withLock { state in
+        let taken: (surfaces: [any Widget3DSurface], layers: [CALayer], renderer: any SurfaceHostingRenderer?)? = state.withLock { state in
             if state.destroyed {
                 return nil
             }
@@ -292,7 +292,7 @@ public final class Widget3DChannel: WidgetSideChannel {
             }
             removed.forEach { $0.removeFromSuperlayer() }
         }
-        if let scheduled = renderer as? ScheduledRenderer {
+        if let scheduled = renderer as? (any ScheduledRenderer) {
             if scheduled.isOnExecutor() { detach() } else { scheduled.schedule(detach) }
         } else if Thread.isMainThread {
             detach()

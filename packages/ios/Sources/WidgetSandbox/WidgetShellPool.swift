@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import CoreGraphics
 import QuartzCore
 #if canImport(UIKit)
@@ -15,11 +15,11 @@ public final class WidgetShellPool: Sendable {
 
     public struct Shell {
         let container: WidgetContainerView
-        let renderer: Renderer
+        let renderer: any Renderer
     }
 
     private struct State {
-        var factory: ((CGFloat) -> Renderer)?
+        var factory: ((CGFloat) -> any Renderer)?
         var targetSize = 6
         var made = 0, taken = 0, misses = 0
         var shells: [CGFloat: [Shell]] = [:]
@@ -29,7 +29,7 @@ public final class WidgetShellPool: Sendable {
     private let state = Guarded(State())
 
     /// Builds the empty renderer for a shell (main thread); nil disables the pool.
-    public var factory: ((CGFloat) -> Renderer)? {
+    public var factory: ((CGFloat) -> any Renderer)? {
         get { state.withLock { $0.factory } }
         set { state.withLock { $0.factory = newValue } }
     }
@@ -41,7 +41,7 @@ public final class WidgetShellPool: Sendable {
     public var taken: Int { state.withLock { $0.taken } }
     public var misses: Int { state.withLock { $0.misses } }
 
-    static func makeContainer(_ renderer: Renderer, width: CGFloat) -> WidgetContainerView {
+    static func makeContainer(_ renderer: any Renderer, width: CGFloat) -> WidgetContainerView {
         // Views are made on the main thread only, which `assumeIsolated` checks.
         nonisolated(unsafe) let renderer = renderer
         return MainActor.assumeIsolated {
@@ -120,7 +120,7 @@ public final class WidgetShellPool: Sendable {
     }
 
     private func refillOne() {
-        let wanted: (width: CGFloat, factory: (CGFloat) -> Renderer, have: Int)? = state.withLock { state in
+        let wanted: (width: CGFloat, factory: (CGFloat) -> any Renderer, have: Int)? = state.withLock { state in
             state.refillScheduled = false
             guard let width = state.wantedWidth, let factory = state.factory else {
                 return nil

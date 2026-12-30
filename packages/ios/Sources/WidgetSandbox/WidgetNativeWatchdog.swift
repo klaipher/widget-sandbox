@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import QuartzCore
 
 public final class WidgetNativeWatchdog: Sendable {
@@ -8,7 +8,7 @@ public final class WidgetNativeWatchdog: Sendable {
         var failed = false
     }
     private let state = Guarded(State())
-    private let timer: DispatchSourceTimer
+    private let timer: any DispatchSourceTimer
     private let timeout: TimeInterval
     private let expired: @Sendable () -> Void
 

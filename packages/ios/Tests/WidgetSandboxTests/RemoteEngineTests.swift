@@ -6,11 +6,11 @@ import WidgetSandboxProtocol
 /// gates (taps it delivered, visibility, the message's flags) decide.
 final class RemoteEngineTests: QuickJSTestCase {
     private final class Channel: SandboxRemoteChannel {
-        var sink: SandboxRemoteSink?
+        var sink: any SandboxRemoteSink?
         var calls: [String] = []
         var answers: [(Int, SandboxRemoteOutcome)] = []
         var closed = false
-        func attach(_ sink: SandboxRemoteSink) { self.sink = sink }
+        func attach(_ sink: any SandboxRemoteSink) { self.sink = sink }
         func prewarm(features: Set<String>) { calls.append("prewarm") }
         func start(html: String, config: SandboxConfig) { calls.append("start") }
         func event(_ json: String) { calls.append("event") }
@@ -83,7 +83,7 @@ final class RemoteEngineTests: QuickJSTestCase {
         _ = engine.queue.sync { true }
     }
 
-    private var sink: SandboxRemoteSink { channel.sink! }
+    private var sink: any SandboxRemoteSink { channel.sink! }
 
     private func tap(_ gesture: Int) {
         engine.activationEvent(json: "{\"type\":\"click\"}", gesture: gesture)

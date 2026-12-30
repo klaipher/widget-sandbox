@@ -1,5 +1,6 @@
 import XCTest
 @testable import WidgetSandbox
+import WidgetSandboxProtocol
 
 /// Canvas words (`config.features` = canvasWords): the payloads the shim hands to
 /// `__hostCanvas` are spliced back into the ops JSON byte for byte as JSON.stringify

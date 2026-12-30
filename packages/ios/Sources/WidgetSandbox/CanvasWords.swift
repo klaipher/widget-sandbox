@@ -1,5 +1,5 @@
 import Foundation
-import WidgetSandboxProtocol
+public import WidgetSandboxProtocol
 
 enum CanvasWords {
     static let maxWords = 2_000_000

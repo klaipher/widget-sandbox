@@ -6,7 +6,7 @@
 // client calls `registerQuickJSEngines()`, and a process without them fails closed. All methods must be called from the
 // thread/queue that owns the context.
 
-import Foundation
+public import Foundation
 
 /// Which build of QuickJS runs a widget's code.
 public enum QuickJSBackend: String, Sendable {
@@ -119,9 +119,9 @@ public enum QuickJSBackend: String, Sendable {
 @_spi(QuickJSEngines) public struct QuickJSEngineRegistration: Sendable {
     public let isAvailable: @Sendable () -> Bool
     public let description: @Sendable () -> String
-    public let make: @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine
+    public let make: @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> any QuickJSEngine
 
-    public init(isAvailable: @escaping @Sendable () -> Bool, description: @escaping @Sendable () -> String, make: @escaping @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine) {
+    public init(isAvailable: @escaping @Sendable () -> Bool, description: @escaping @Sendable () -> String, make: @escaping @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> any QuickJSEngine) {
         self.isAvailable = isAvailable
         self.description = description
         self.make = make
@@ -156,7 +156,7 @@ public enum QuickJSBackend: String, Sendable {
 
 public final class QuickJSContext {
     public let backend: QuickJSBackend
-    private let engine: QuickJSEngine
+    private let engine: any QuickJSEngine
     /// Why this context cannot run anything (a boxed engine this build cannot provide), or nil. Every evaluation
     /// and call of such a context throws `QuickJSError.engineFault` with it.
     public let unavailableReason: String?

@@ -5,7 +5,7 @@
 
 #if os(macOS) && canImport(NovaEngineFFI)
 import Foundation
-@_spi(QuickJSEngines) import WidgetSandbox
+@_spi(QuickJSEngines) public import WidgetSandbox
 
 private let registered: Void = {
     QuickJSEngineRegistry.register(QuickJSEngineRegistration(
