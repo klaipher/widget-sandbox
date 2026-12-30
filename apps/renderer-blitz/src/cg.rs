@@ -89,7 +89,7 @@ const kCGTextStroke: i32 = 1;
 const kCGRenderingIntentDefault: i32 = 0;
 
 #[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(cf: CFTypeRef);
@@ -109,7 +109,7 @@ extern "C" {
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     fn CGColorSpaceCreateDeviceRGB() -> CGColorSpaceRef;
     fn CGColorSpaceRelease(space: CGColorSpaceRef);
     fn CGBitmapContextCreate(
@@ -198,7 +198,7 @@ extern "C" {
 }
 
 #[link(name = "CoreText", kind = "framework")]
-extern "C" {
+unsafe extern "C" {
     static kCTFontVariationAttribute: CFStringRef;
     fn CTFontCreateWithFontDescriptor(descriptor: CTFontDescriptorRef, size: f64, matrix: *const CGAffineTransform) -> CTFontRef;
     fn CTFontCreateCopyWithAttributes(font: CTFontRef, size: f64, matrix: *const CGAffineTransform, attributes: CTFontDescriptorRef) -> CTFontRef;

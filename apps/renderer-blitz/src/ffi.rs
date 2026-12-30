@@ -42,7 +42,7 @@ fn ret_string(s: String) -> *mut c_char {
 }
 
 /// `theme`: "dark" or anything else (light). Null on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_create(width: f64, dpr: f64, theme: *const c_char) -> *mut Renderer {
     init_logging();
     let dark = c_str(theme) == "dark";
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn twb_create(width: f64, dpr: f64, theme: *const c_char) 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_destroy(handle: *mut Renderer) {
     if !handle.is_null() {
         drop(Box::from_raw(handle));
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn twb_destroy(handle: *mut Renderer) {
 }
 
 /// Host → renderer message (JSON). Returns a JSON array of renderer → host messages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_receive(handle: *mut Renderer, json: *const c_char) -> *mut c_char {
     let text = c_str(json);
     ret_string(with_renderer(handle, "[]".to_string(), |r| match serde_json::from_str::<Value>(&text) {
@@ -72,7 +72,7 @@ pub unsafe extern "C" fn twb_receive(handle: *mut Renderer, json: *const c_char)
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_set_width(handle: *mut Renderer, width: f64) -> *mut c_char {
     ret_string(with_renderer(handle, "[]".to_string(), |r| {
         let mut out = Vec::new();
@@ -81,7 +81,7 @@ pub unsafe extern "C" fn twb_set_width(handle: *mut Renderer, width: f64) -> *mu
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_set_theme(handle: *mut Renderer, theme: *const c_char) -> *mut c_char {
     let dark = c_str(theme) == "dark";
     ret_string(with_renderer(handle, "[]".to_string(), |r| {
@@ -92,13 +92,13 @@ pub unsafe extern "C" fn twb_set_theme(handle: *mut Renderer, theme: *const c_ch
 }
 
 /// A touch in CSS px. action: 0 down, 1 move, 2 up, 3 cancel. Returns renderer → host messages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_touch(handle: *mut Renderer, action: i32, x: f64, y: f64, pointer: i32, primary: bool) -> *mut c_char {
     ret_string(with_renderer(handle, "[]".to_string(), |r| messages(r.touch(action, x, y, pointer, primary))))
 }
 
 /// Physical size of the next render.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_size(handle: *mut Renderer, width: *mut u32, height: *mut u32) {
     let (w, h) = with_renderer(handle, (0, 0), |r| r.viewport_px());
     if !width.is_null() {
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn twb_size(handle: *mut Renderer, width: *mut u32, height
 
 /// Picks the rasteriser: "vello" (default) or "cg" (CoreGraphics/CoreText, Apple only).
 /// False when the name is unknown or unavailable on this platform.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_set_backend(handle: *mut Renderer, name: *const c_char) -> bool {
     let Some(backend) = crate::Backend::parse(&c_str(name)) else { return false };
     with_renderer(handle, false, |r| {
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn twb_set_backend(handle: *mut Renderer, name: *const c_c
 }
 
 /// The active rasteriser's name ("vello" | "cg"); static, not to be freed.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_backend(handle: *mut Renderer) -> *const c_char {
     match with_renderer(handle, crate::Backend::Vello, |r| r.backend()) {
         crate::Backend::Vello => c"vello".as_ptr(),
@@ -130,13 +130,13 @@ pub unsafe extern "C" fn twb_backend(handle: *mut Renderer) -> *const c_char {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_dirty(handle: *mut Renderer) -> bool {
     with_renderer(handle, false, |r| r.dirty)
 }
 
 /// Paints into `buffer` (at least width*height*4 bytes, premultiplied RGBA8). Returns the paint time in ms, negative on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_render(handle: *mut Renderer, buffer: *mut u8, capacity: usize) -> f64 {
     if buffer.is_null() {
         return -1.0;
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn twb_render(handle: *mut Renderer, buffer: *mut u8, capa
 }
 
 /// Diagnostics: the font collection (family count, emoji mapping). Release with `twb_string_free`.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn twb_font_report() -> *mut c_char {
     init_logging();
     ret_string(match catch_unwind(crate::font_report) {
@@ -154,7 +154,7 @@ pub extern "C" fn twb_font_report() -> *mut c_char {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_string_free(s: *mut c_char) {
     if !s.is_null() {
         drop(CString::from_raw(s));
@@ -163,7 +163,7 @@ pub unsafe extern "C" fn twb_string_free(s: *mut c_char) {
 
 /// Caller-owned bytes in the renderer's heap (the wasm glue writes its UTF-8
 /// strings and takes its pixel buffer here); release with `twb_free` and the same length.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn twb_alloc(len: usize) -> *mut u8 {
     let mut v: Vec<u8> = Vec::with_capacity(len.max(1));
     let p = v.as_mut_ptr();
@@ -171,7 +171,7 @@ pub extern "C" fn twb_alloc(len: usize) -> *mut u8 {
     p
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn twb_free(p: *mut u8, len: usize) {
     if !p.is_null() {
         drop(Vec::from_raw_parts(p, 0, len.max(1)));

@@ -10,6 +10,7 @@
 //! holds a guard that serving takes back before it returns, so none reaches the glue later.
 
 #![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(not(test), deny(clippy::undocumented_unsafe_blocks, clippy::multiple_unsafe_ops_per_block))]
 
 mod hosted;
 
@@ -179,7 +180,8 @@ impl Platform for CPlatform {
 /// # Safety
 /// `bytes` is null or readable for `size` bytes for `'a`.
 unsafe fn slice<'a>(bytes: *const u8, size: usize) -> &'a [u8] {
-    if bytes.is_null() || size == 0 {
+    // More than isize::MAX bytes is no allocation (a negative length made unsigned): empty.
+    if bytes.is_null() || size == 0 || size > isize::MAX as usize {
         return &[];
     }
     // SAFETY: the caller's promise.
@@ -206,9 +208,14 @@ impl Served {
         build_size: usize,
         lockdown: *const TwidgetEngineLockdown,
     ) -> Served {
-        // SAFETY: the caller's promises, read once and copied.
-        let (stream, platform, build, lockdown) =
-            unsafe { (*stream, *platform, slice(build, build_size).to_vec(), lockdown.as_ref().copied()) };
+        // SAFETY: the caller's promise: a valid table, copied once.
+        let stream = unsafe { *stream };
+        // SAFETY: the caller's promise: a valid table, copied once.
+        let platform = unsafe { *platform };
+        // SAFETY: the caller's promise: `build` is readable for `build_size` bytes, copied at once.
+        let build = unsafe { slice(build, build_size) }.to_vec();
+        // SAFETY: the caller's promise: null or a valid table, copied once.
+        let lockdown = unsafe { lockdown.as_ref() }.copied();
         let guard = Guard::new();
         let c_stream: Arc<dyn Stream> = Arc::new(CStream { c: stream, guard: Arc::clone(&guard) });
         let c_platform: Arc<dyn Platform> = Arc::new(CPlatform { c: platform, guard: Arc::clone(&guard) });
@@ -229,12 +236,10 @@ impl Served {
             l.lockdown.map(|f| {
                 move || {
                     let mut size = 0usize;
-                    // SAFETY: the glue's lockdown with its own context, on the serving thread; its text stays valid
-                    // until serving returns, and is copied at once.
-                    unsafe {
-                        let text = f(l.context, &mut size);
-                        slice(text, size).to_vec()
-                    }
+                    // SAFETY: the glue's lockdown with its own context, on the serving thread.
+                    let text = unsafe { f(l.context, &mut size) };
+                    // SAFETY: the glue's text stays valid until serving returns, and is copied at once.
+                    unsafe { slice(text, size) }.to_vec()
                 }
             })
         });
@@ -279,7 +284,9 @@ pub unsafe extern "C" fn twidget_engine_serve(
     reason_size: *mut usize,
 ) -> *mut u8 {
     // SAFETY: the caller's promises, passed on.
-    unsafe { Served::new(stream, platform, build, build_size, lockdown).run(reason_size, twidget_server::serve) }
+    let served = unsafe { Served::new(stream, platform, build, build_size, lockdown) };
+    // SAFETY: the caller's promises, passed on.
+    unsafe { served.run(reason_size, twidget_server::serve) }
 }
 
 /// Frees what `twidget_engine_serve`, `twidget_engine_serve_hosting` or `twidget_hosted_platform_request`

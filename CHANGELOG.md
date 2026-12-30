@@ -4,6 +4,9 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- **Rust** (2026-12-30): the engine's C interface states why each unsafe block holds, one operation a block, under
+  clippy lints, and refuses a length over `isize::MAX`. `apps/renderer-blitz` (a prototype, in no app) is on edition
+  2024, with `serde` 1.0.230, `serde_json` 1.0.157 and `url` 2.5.9.
 - **Swift 6 language mode and strict memory safety as an error** for the Swift targets of the package (2026-12-30; the
   tools version is 6.2). The parsers of what a widget sends (canvas, element and style batches, JSON, binary ops, icon
   stand-ins, the validator's name checks) read through `Span`, so every index is checked in release builds too; the engine

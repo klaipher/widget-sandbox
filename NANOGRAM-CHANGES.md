@@ -48,6 +48,12 @@ overriding the clock format. The package still supports macOS 10.13 through 12, 
 - Where: those crates' `lib.rs`, `packages/rust/fuzz/`.
 - Upstream: no.
 
+### Rust C interfaces and edition (2026-12-30)
+- What: unsafe lints and safety comments in `engine_ffi`; `apps/renderer-blitz` on edition 2024 with newer `serde`,
+  `serde_json` and `url`.
+- Where: `packages/rust/crates/engine_ffi/src/`, `apps/renderer-blitz/`.
+- Upstream: yes, as is.
+
 ## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
 
 Owner rule of 2026-12-07: always take upstream, port ours on top, and the widget-sandbox fork must let both upstream lines

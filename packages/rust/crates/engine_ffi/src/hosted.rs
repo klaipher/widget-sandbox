@@ -273,7 +273,9 @@ pub unsafe extern "C" fn twidget_engine_serve_hosting(
     reason_size: *mut usize,
 ) -> *mut u8 {
     // SAFETY: the caller's promises, read once and copied.
-    let (served, renderers) = unsafe { (Served::new(stream, platform, build, build_size, lockdown), renderers.as_ref().copied()) };
+    let served = unsafe { Served::new(stream, platform, build, build_size, lockdown) };
+    // SAFETY: the caller's promise: null or a valid table, copied once.
+    let renderers = unsafe { renderers.as_ref() }.copied();
     let renderers = renderers.map(|c| factory(c, Arc::clone(&served.guard)));
     // SAFETY: the caller's promises, passed on.
     unsafe {
@@ -289,8 +291,10 @@ pub unsafe extern "C" fn twidget_engine_serve_hosting(
 /// `platform` is a handle the glue still holds; `bytes` is readable for `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twidget_hosted_platform_send(platform: *const TwidgetHostedPlatform, bytes: *const u8, size: usize) {
-    // SAFETY: the caller's promises.
-    let (platform, bytes) = unsafe { (&*platform, slice(bytes, size)) };
+    // SAFETY: the caller's promise: a handle the glue still holds.
+    let platform = unsafe { &*platform };
+    // SAFETY: the caller's promise: readable for `size` bytes during the call.
+    let bytes = unsafe { slice(bytes, size) };
     platform.platform.send(bytes);
 }
 
@@ -309,20 +313,23 @@ pub unsafe extern "C" fn twidget_hosted_platform_request(
     answer: *mut *mut u8,
     answer_size: *mut usize,
 ) -> bool {
-    // SAFETY: the caller's promises.
-    let (platform, bytes) = unsafe { (&*platform, slice(bytes, size)) };
+    // SAFETY: the caller's promise: a handle the glue still holds.
+    let platform = unsafe { &*platform };
+    // SAFETY: the caller's promise: readable for `size` bytes during the call.
+    let bytes = unsafe { slice(bytes, size) };
     match platform.platform.request(bytes) {
         Some(text) => {
-            // SAFETY: the caller's writable places.
-            unsafe { *answer = leak(text, answer_size) };
+            // SAFETY: the caller's writable size.
+            let buffer = unsafe { leak(text, answer_size) };
+            // SAFETY: the caller's writable place.
+            unsafe { *answer = buffer };
             true
         }
         None => {
-            // SAFETY: as above.
-            unsafe {
-                *answer = std::ptr::null_mut();
-                *answer_size = 0;
-            }
+            // SAFETY: the caller's writable place.
+            unsafe { *answer = std::ptr::null_mut() };
+            // SAFETY: the caller's writable size.
+            unsafe { *answer_size = 0 };
             false
         }
     }
@@ -347,8 +354,10 @@ pub unsafe extern "C" fn twidget_hosted_platform_release(platform: *mut TwidgetH
 /// `link` is valid (until the renderer's `free` returned); `bytes` is readable for `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twidget_hosted_renderer_message(link: *const TwidgetHostedLink, bytes: *const u8, size: usize) {
-    // SAFETY: the caller's promises.
-    let (link, bytes) = unsafe { (&*link, slice(bytes, size)) };
+    // SAFETY: the caller's promise: valid until the renderer's `free` returned.
+    let link = unsafe { &*link };
+    // SAFETY: the caller's promise: readable for `size` bytes during the call.
+    let bytes = unsafe { slice(bytes, size) };
     if let Some(link) = link.link() {
         link.message(bytes);
     }
@@ -366,8 +375,12 @@ pub unsafe extern "C" fn twidget_hosted_renderer_diag(
     detail: *const u8,
     detail_size: usize,
 ) {
-    // SAFETY: the caller's promises.
-    let (link, kind, detail) = unsafe { (&*link, slice(kind, kind_size), slice(detail, detail_size)) };
+    // SAFETY: the caller's promise: valid until the renderer's `free` returned.
+    let link = unsafe { &*link };
+    // SAFETY: the caller's promise: `kind` is readable for its size during the call.
+    let kind = unsafe { slice(kind, kind_size) };
+    // SAFETY: the caller's promise: `detail` is readable for its size during the call.
+    let detail = unsafe { slice(detail, detail_size) };
     if let Some(link) = link.link() {
         link.diag(kind, detail);
     }

@@ -27,7 +27,7 @@ fn ret_string(env: &mut JNIEnv, s: &str) -> jstring {
     env.new_string(s).map(|j| j.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_create(
     mut env: JNIEnv, _c: JClass, width: jdouble, dpr: jdouble, theme: JString,
 ) -> jlong {
@@ -42,7 +42,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_create(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_destroy(_env: JNIEnv, _c: JClass, handle: jlong) {
     if handle != 0 {
         unsafe { drop(Box::from_raw(handle as *mut Renderer)) };
@@ -50,7 +50,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_destroy
 }
 
 /// Host → renderer message (JSON). Returns a JSON array of renderer → host messages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_receive(
     mut env: JNIEnv, _c: JClass, handle: jlong, json: JString,
 ) -> jstring {
@@ -62,7 +62,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_receive
     ret_string(&mut env, &out)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setWidth(
     mut env: JNIEnv, _c: JClass, handle: jlong, width: jdouble,
 ) -> jstring {
@@ -74,7 +74,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setWidt
     ret_string(&mut env, &out)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setTheme(
     mut env: JNIEnv, _c: JClass, handle: jlong, theme: JString,
 ) -> jstring {
@@ -88,7 +88,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setThem
 }
 
 /// A touch in CSS px. action: 0 down, 1 move, 2 up, 3 cancel. Returns renderer → host messages.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_touch(
     mut env: JNIEnv, _c: JClass, handle: jlong, action: jint, x: jdouble, y: jdouble, pointer: jint, primary: jboolean,
 ) -> jstring {
@@ -97,7 +97,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_touch(
 }
 
 /// Physical size of the next render: (width << 32) | height.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_size(_env: JNIEnv, _c: JClass, handle: jlong) -> jlong {
     with_renderer(handle as *mut Renderer, 0, |r| {
         let (w, h) = r.viewport_px();
@@ -105,14 +105,14 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_size(_e
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_dirty(_env: JNIEnv, _c: JClass, handle: jlong) -> jboolean {
     with_renderer(handle as *mut Renderer, 0, |r| r.dirty as jboolean)
 }
 
 /// Picks the rasteriser: "vello" (default, pixels through `render`) or "canvas" (the frame as a display
 /// list through `displayList`, drawn by CanvasScene.kt). False for an unknown name.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setBackend(
     mut env: JNIEnv, _c: JClass, handle: jlong, name: JString,
 ) -> jboolean {
@@ -124,7 +124,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_setBack
 }
 
 /// The frame as a display list (renderer-blitz/src/dl.rs format); empty on failure.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_displayList<'a>(
     env: JNIEnv<'a>, _c: JClass, handle: jlong,
 ) -> jni::objects::JByteArray<'a> {
@@ -134,7 +134,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_display
 
 /// The font file behind a display-list font id as a direct ByteBuffer over memory the renderer keeps
 /// alive for the process (fontique's blob), or null. The executor builds its Font from it once per id.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_fontBytes<'a>(
     mut env: JNIEnv<'a>, _c: JClass, id: jlong,
 ) -> jni::objects::JByteBuffer<'a> {
@@ -147,7 +147,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_fontByt
 }
 
 /// The decoded image behind a display-list image id as premultiplied RGBA8 rows (width × height × 4), or empty.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_imagePixels<'a>(
     env: JNIEnv<'a>, _c: JClass, id: jlong,
 ) -> jni::objects::JByteArray<'a> {
@@ -156,7 +156,7 @@ pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_imagePi
 }
 
 /// Paints into a direct ByteBuffer of at least width*height*4 bytes (premultiplied RGBA8). Returns the paint time in ms.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_telegram_widgetsandbox_blitz_BlitzNative_render(
     env: JNIEnv, _c: JClass, handle: jlong, buffer: JByteBuffer,
 ) -> jdouble {
