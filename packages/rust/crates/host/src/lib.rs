@@ -10,6 +10,7 @@
 //! handle, the platform wait) stays in the host's process and is not here.
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod hosted;
 mod renderer;
