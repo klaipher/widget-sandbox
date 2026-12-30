@@ -173,7 +173,7 @@ public enum WidgetPreparer {
         }
         let prepared = WidgetPrepared(host: host, width: width, theme: theme)
         let handed = Handoff(value: host)
-        queue.async {
+        queue.async { [prepared, handed] in
             handed.value.onChangeOnExecutor = { [weak prepared] diagnostics in
                 prepared?.update(diagnostics)
             }

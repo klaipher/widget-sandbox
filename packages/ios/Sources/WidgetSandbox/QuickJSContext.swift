@@ -76,7 +76,7 @@ public enum QuickJSBackend: String, Sendable {
 
 @_spi(QuickJSEngines) public extension QuickJSEngine {
     func evaluateBundle(_ source: String, filename: String) throws -> Bool {
-        try evaluate(source, filename: filename, asModule: false)
+        _ = try evaluate(source, filename: filename, asModule: false)
         return false
     }
 

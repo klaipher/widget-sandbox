@@ -632,7 +632,7 @@ public final class SandboxEngine {
     /// widget's CPU limit; `completion` gets `{"ok":true,"value":…}` or `{"ok":false,"error":…}`, nil when the engine is not running.
     /// The answer comes out of the QuickJS context and is as hostile as anything else from it; it never reaches the renderer.
     public func evaluateTrusted(_ code: String, completion: @escaping (String?) -> Void) {
-        queue.async {
+        queue.async { [self] in
             if let remote = self.remote {
                 guard !self.dead, self.started else { return completion(nil) }
                 remote.evaluateTrusted(code) { [weak self] value in
@@ -750,7 +750,7 @@ public final class SandboxEngine {
     /// and fires `widgetupdate`; scripts in `html` do not run. `completion` gets false when the shim did not apply it
     /// (feature off, unreadable document, engine dead or not booted), and is called on the engine's queue.
     public func morph(html: String, completion: @escaping (Bool) -> Void) {
-        queue.async {
+        queue.async { [self] in
             if let remote = self.remote {
                 guard !self.dead, self.started, self.runtimeFeatures.contains("morphUpdates"), self.config.features.contains("morphUpdates") else { return completion(false) }
                 remote.morph(html: html) { [weak self] applied in
@@ -1754,7 +1754,7 @@ extension SandboxEngine {
     }
 
     fileprivate func clientRequest(id: Int, bytes: Int, request: @escaping () -> ClientRequest?) {
-        clientEnqueue(bytes: bytes) {
+        clientEnqueue(bytes: bytes) { [self] in
             guard !self.dead, let remote = self.remote else { return }
             let refuse = { (failure: WidgetRequestFailure) in remote.answer(request: id, outcome: .failure(failure)) }
             let context = self.config.context.effective

@@ -17,7 +17,6 @@ import WebKit
 public final class RendererEnvironment: NSObject, WKScriptMessageHandler {
     public static let shared = RendererEnvironment()
 
-    let processPool = WKProcessPool()
     let dataStore = WKWebsiteDataStore.nonPersistent()
     let userContentController = WKUserContentController()
     let schemeHandler = SharedSchemeHandler()
@@ -44,7 +43,6 @@ public final class RendererEnvironment: NSObject, WKScriptMessageHandler {
 
     func makeConfiguration() -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
-        config.processPool = processPool
         config.websiteDataStore = dataStore
         config.userContentController = userContentController
         #if os(iOS)
