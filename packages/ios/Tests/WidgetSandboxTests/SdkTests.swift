@@ -194,10 +194,10 @@ final class SdkTests: QuickJSTestCase {
     private static let show = "console.log('ctx='+JSON.stringify([TelegramWidget.chatData,TelegramWidget.publicData,TelegramWidget.isForward,TelegramWidget.chatType,TelegramWidget.viewer]));"
 
     /// The server's flags for each kind of widget message (WIDGET_MESSAGE_KINDS in sdk-policy.ts).
-    private nonisolated(unsafe) static let privateChat = WidgetContext(canQuery: true, backgroundQuery: true, chatType: .private)
-    private nonisolated(unsafe) static let group = WidgetContext(canQuery: true, chatType: .group)
-    private nonisolated(unsafe) static let liveCopy = WidgetContext(isCopy: true, canQuery: true, chatType: .supergroup, viewer: WidgetViewer(id: 42))
-    private nonisolated(unsafe) static let plainCopy = WidgetContext(isCopy: true, chatType: .supergroup, viewer: WidgetViewer(id: 42))
+    private static var privateChat: WidgetContext { WidgetContext(canQuery: true, backgroundQuery: true, chatType: .private) }
+    private static var group: WidgetContext { WidgetContext(canQuery: true, chatType: .group) }
+    private static var liveCopy: WidgetContext { WidgetContext(isCopy: true, canQuery: true, chatType: .supergroup, viewer: WidgetViewer(id: 42)) }
+    private static var plainCopy: WidgetContext { WidgetContext(isCopy: true, chatType: .supergroup, viewer: WidgetViewer(id: 42)) }
 
     private func harness(_ html: String, _ context: WidgetContext, data: WidgetData = WidgetData()) throws -> Harness {
         var options = WidgetHost.Options()
@@ -555,6 +555,7 @@ final class SdkTests: QuickJSTestCase {
         var stored: ((Result<WidgetRequestAnswer, WidgetRequestFailure>) -> Void)?
         h.host.onRequest = { _, respond in
             stored = respond
+            // Sendable: the host takes an answer from any thread, and only this block calls it.
             nonisolated(unsafe) let respond = respond
             DispatchQueue.global().async {
                 respond(.success(WidgetRequestAnswer(result: "first")))
@@ -959,7 +960,7 @@ final class SdkTests: QuickJSTestCase {
 
     // MARK: the wallet (docs/sdk-v1.md §2.18)
 
-    private nonisolated(unsafe) static let tx = WalletTransaction(validUntil: 1900000000, messages: [WalletMessage(address: "EQ" + String(repeating: "ab", count: 23), amount: "1500000000")])
+    private static var tx: WalletTransaction { WalletTransaction(validUntil: 1900000000, messages: [WalletMessage(address: "EQ" + String(repeating: "ab", count: 23), amount: "1500000000")]) }
     private static let txJson = #"{"valid_until":1900000000,"messages":[{"address":"EQ"# + String(repeating: "ab", count: 23) + #"","amount":"1500000000"}]}"#
     /// sdk.test.ts's payer: a tap asks the bot with the wallet, the answer's transaction goes to `sendTransaction`, every outcome into `log`.
     private static let payer = "<button id='b'>pay</button><script>var log=[];function out(s){log.push(s);console.log('log='+log.join(' '));}" +

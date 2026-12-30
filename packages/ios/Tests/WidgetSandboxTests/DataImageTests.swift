@@ -1,3 +1,4 @@
+import QuartzCore
 import XCTest
 @testable import WidgetSandbox
 
@@ -83,12 +84,12 @@ final class DataImageTests: QuickJSTestCase {
         let message = try JSONSerialization.data(withJSONObject: [["op": "attr", "id": 1, "name": "src", "value": url] as [String: Any]])
         var scan = Double.infinity, parse = Double.infinity, sink = 0
         for _ in 0..<9 {
-            var start = CFAbsoluteTimeGetCurrent()
+            var start = CACurrentMediaTime()
             for _ in 0..<20 { sink &+= URLPolicy.dataImageSize(url)?.width ?? 0 }
-            scan = min(scan, CFAbsoluteTimeGetCurrent() - start)
-            start = CFAbsoluteTimeGetCurrent()
+            scan = min(scan, CACurrentMediaTime() - start)
+            start = CACurrentMediaTime()
             for _ in 0..<20 { sink &+= ((try? JSONSerialization.jsonObject(with: message)) as? [Any])?.count ?? 0 }
-            parse = min(parse, CFAbsoluteTimeGetCurrent() - start)
+            parse = min(parse, CACurrentMediaTime() - start)
         }
         XCTAssertGreaterThanOrEqual(sink, 0)
         print(String(format: "data: image scan of %@…: %.2f parses of its message", String(url.prefix(40)), scan / parse))

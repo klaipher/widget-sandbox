@@ -9,7 +9,7 @@ final class NativeValidatorDifferentialTests: QuickJSTestCase {
 
         init(native: Bool, policy: SandboxPolicy = .compat) throws {
             validator = try TrustedValidator(theme: "light") { _, _ in }
-            validator.onDiag = { [unowned self] k, d in self.diags.append(k + "|" + d) }
+            validator.onDiag = { [weak self] k, d in self?.diags.append(k + "|" + d) }
             validator.setPolicy(policy)
             if native { validator.useNativeModel(true) }
             XCTAssertEqual(validator.usesNativeModel, native)

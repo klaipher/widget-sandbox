@@ -67,12 +67,12 @@ final class RemoteEngineTests: QuickJSTestCase {
     private var channel: Channel { get throws { try XCTUnwrap(_channel) } }
     private var _engine: SandboxEngine?
     private var engine: SandboxEngine { get throws { try XCTUnwrap(_engine) } }
-    private var _delegate: Delegate?
-    private var delegate: Delegate { get throws { try XCTUnwrap(_delegate) } }
+    private var _recorder: Delegate?
+    private var delegate: Delegate { get throws { try XCTUnwrap(_recorder) } }
     private func make(context: WidgetContext = WidgetContext(canQuery: true), policy: SandboxPolicy = .strict) throws {
         _channel = Channel()
         _engine = SandboxEngine(remote: try channel, features: [])
-        _delegate = Delegate()
+        _recorder = Delegate()
         try engine.delegate = try delegate
         var config = SandboxConfig(innerWidth: 300, innerHeight: 200, devicePixelRatio: 2, theme: "light")
         config.context = context
@@ -372,7 +372,7 @@ final class RemoteEngineTests: QuickJSTestCase {
         _engine = SandboxEngine(remote: try channel, features: [])
         try XCTUnwrap(channel.sink).remoteDied("refused at open")
         try settle()
-        _delegate = Delegate()
+        _recorder = Delegate()
         try engine.delegate = try delegate
         try settle()
         XCTAssertEqual(try delegate.died, ["refused at open"])

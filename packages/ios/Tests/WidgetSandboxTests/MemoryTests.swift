@@ -168,6 +168,7 @@ final class MemoryTests: QuickJSTestCase {
     }
 }
 
+// Sendable: only the host's executor touches it, and the test reads it there.
 private final class StubRenderer: Renderer, @unchecked Sendable {
     let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?

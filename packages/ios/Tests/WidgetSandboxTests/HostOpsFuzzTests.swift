@@ -52,10 +52,11 @@ final class HostOpsFuzzTests: QuickJSTestCase {
         return BinaryOpsPayload(words: w, strings: s)
     }
 
-    static let fetchable = try! NSRegularExpression(pattern: ##"url\(\s*\\?['"]?\s*(https?|javascript|file|ftp):|@import|\["(href|src|srcset|xlink:href|action|poster|data|background)","[^"]*(https?:|javascript:|file:)|\["on[a-z]+","##)
+    static let fetchablePattern = Result { try NSRegularExpression(pattern: ##"url\(\s*\\?['"]?\s*(https?|javascript|file|ftp):|@import|\["(href|src|srcset|xlink:href|action|poster|data|background)","[^"]*(https?:|javascript:|file:)|\["on[a-z]+","##) }
 
     static func dangerous(_ text: String) -> Bool {
-        fetchable.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        guard let fetchable = try? fetchablePattern.get() else { return true }
+        return fetchable.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     func testDetectorCatchesTheSeedPatterns() {

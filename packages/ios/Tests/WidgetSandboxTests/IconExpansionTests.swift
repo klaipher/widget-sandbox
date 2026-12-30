@@ -8,11 +8,13 @@ final class IconExpansionTests: QuickJSTestCase {
     /// A real PNG of about 20 KB: past the strict attribute cap (8 K) on its own, past a text value's (32 K) twice.
     static let big = (try? pngIcon(bytes: 20_000)) ?? ""
 
-    nonisolated(unsafe) static let stubResolver: WidgetAssetResolver = { icon in
-        icon.hasPrefix("icon:airplane") ? airplane : icon.hasPrefix("icon:big") ? big : nil
+    static var stubResolver: WidgetAssetResolver {
+        { icon in
+            icon.hasPrefix("icon:airplane") ? airplane : icon.hasPrefix("icon:big") ? big : nil
+        }
     }
 
-    nonisolated(unsafe) static let profileImages: () -> Set<String> = { ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"] }
+    static var profileImages: () -> Set<String> { { ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"] } }
 
     /// The stand-in's 2 × 2 PNG with a `tEXt` chunk of padding before `IEND`, as a data: URL of at least `bytes` characters.
     static func pngIcon(bytes: Int) throws -> String {

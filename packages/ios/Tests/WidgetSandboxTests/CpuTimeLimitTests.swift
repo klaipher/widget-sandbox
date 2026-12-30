@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import WidgetSandbox
 
@@ -5,15 +6,16 @@ final class CpuTimeLimitTests: QuickJSTestCase {
     private func run(_ html: String, cpuLimitMs: Double, contention: Bool, timeout: TimeInterval = 20) throws -> WidgetDiagnostics {
         var options = WidgetHost.Options()
         options.cpuLimitMs = cpuLimitMs
-        nonisolated(unsafe) let stop = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
-        stop.pointee = false
-        defer { stop.deallocate() }
+        final class Flag: Sendable {
+            let isSet = Atomic<Bool>(false)
+        }
+        let stop = Flag()
         let group = DispatchGroup()
         if contention {
             for _ in 0..<(ProcessInfo.processInfo.activeProcessorCount * 4) {
                 let thread = Thread {
                     var x = 0.0
-                    while !stop.pointee { x += sin(x) }
+                    while !stop.isSet.load(ordering: .relaxed) { x += sin(x) }
                     _ = x
                     group.leave()
                 }
@@ -29,7 +31,7 @@ final class CpuTimeLimitTests: QuickJSTestCase {
         while !(host.diagnostics.loaded || host.diagnostics.dead != nil) && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        stop.pointee = true
+        stop.isSet.store(true, ordering: .relaxed)
         group.wait()
         return host.diagnostics
     }

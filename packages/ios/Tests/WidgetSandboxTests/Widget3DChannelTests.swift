@@ -48,6 +48,7 @@ final class Widget3DChannelTests: QuickJSTestCase {
         }
     }
 
+    // Sendable: only the host's executor touches it, and the test reads it there.
     final class SurfaceRenderer: Renderer, SurfaceHostingRenderer, @unchecked Sendable {
         let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
         var onMessage: ((String) -> Void)?
