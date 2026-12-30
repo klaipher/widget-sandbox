@@ -33,7 +33,7 @@ final class QueryBudgetTests: QuickJSTestCase {
         engine.delegate = host
         engine.start()
         let deadline = Date().addingTimeInterval(wait)
-        while engine.queue.sync { host.died } == nil && Date() < deadline {
+        while engine.queue.sync({ host.died }) == nil && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
         return (engine, host)

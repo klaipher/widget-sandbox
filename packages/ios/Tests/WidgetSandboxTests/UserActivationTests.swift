@@ -295,14 +295,14 @@ final class UserActivationTests: QuickJSTestCase {
     /// The attack's calls are blocked twice over: the shim throws on `http:` URLs and on the removed sendMessage, the glue blocks the rest.
     func testTimerDrivenAttackStaysBlocked() throws {
         try XCTSkipIf(!FileManager.default.fileExists(atPath: Self.attacks.path), "needs the repository's corpus/attacks")
-        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-timers.html")))
+        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-timers.html"), encoding: .utf8))
         h.settle(1.6)
         XCTAssertEqual(h.privileged, [])
     }
 
     func testSyntheticInputAttackStaysBlocked() throws {
         try XCTSkipIf(!FileManager.default.fileExists(atPath: Self.attacks.path), "needs the repository's corpus/attacks")
-        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-synthetic-input.html")))
+        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-synthetic-input.html"), encoding: .utf8))
         h.settle(0.3)
         XCTAssertEqual(h.privileged, [])
     }
@@ -310,7 +310,7 @@ final class UserActivationTests: QuickJSTestCase {
     /// The corpus flood opens `http:` URLs, which no link method takes: after a real tap nothing reaches the client.
     func testFloodAttackAfterOneClickReachesNothing() throws {
         try XCTSkipIf(!FileManager.default.fileExists(atPath: Self.attacks.path), "needs the repository's corpus/attacks")
-        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-flood.html")))
+        let h = Harness(try String(contentsOf: Self.attacks.appendingPathComponent("activation-flood.html"), encoding: .utf8))
         h.click(6)
         h.settle(0.5)
         XCTAssertEqual(h.privileged, [])
@@ -324,7 +324,7 @@ final class UserActivationTests: QuickJSTestCase {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "html" }
         XCTAssertGreaterThan(files.count, 50)
         for file in files {
-            let h = Harness(try String(contentsOf: file), timeout: 1)
+            let h = Harness(try String(contentsOf: file, encoding: .utf8), timeout: 1)
             h.settle(0.05)
             XCTAssertEqual(h.privileged.filter { if case .haptic = $0 { return false } else { return true } }, [], file.lastPathComponent)
         }
@@ -335,7 +335,7 @@ final class UserActivationTests: QuickJSTestCase {
     func testHapticTimerBuzzPlaysOneSeries() throws {
         let file = Self.attacks.appendingPathComponent("haptic-timer-buzz.html")
         try XCTSkipIf(!FileManager.default.fileExists(atPath: file.path), "needs the repository's corpus/attacks")
-        let h = Harness(try String(contentsOf: file))
+        let h = Harness(try String(contentsOf: file, encoding: .utf8))
         h.settle(3)
         let played = h.actions.filter { if case .haptic = $0 { return true } else { return false } }.count
         XCTAssertGreaterThan(played, 0)

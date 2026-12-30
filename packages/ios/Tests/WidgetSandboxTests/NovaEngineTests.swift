@@ -213,7 +213,7 @@ final class NovaEngineTests: QuickJSTestCase {
                     let shared = (try? js.evaluateBundle(source, filename: name)) ?? false
                     let globals = (try? js.evaluate("typeof __twDispatch + typeof __twValidator + typeof atob", filename: "t.js").string) ?? "threw"
                     lock.lock()
-                    answers.append("\(shared) \(globals ?? "nil")")
+                    answers.append("\(shared) \(globals)")
                     lock.unlock()
                 }
             }

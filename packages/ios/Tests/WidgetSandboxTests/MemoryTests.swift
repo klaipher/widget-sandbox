@@ -77,7 +77,7 @@ final class MemoryTests: QuickJSTestCase {
         engine.delegate = delegate
         engine.start()
         let deadline = Date().addingTimeInterval(10)
-        while engine.queue.sync { delegate.died } == nil && Date() < deadline {
+        while engine.queue.sync({ delegate.died }) == nil && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
         XCTAssertTrue(engine.queue.sync { delegate.died }?.hasPrefix("CPU limit exceeded") ?? false)
@@ -140,7 +140,7 @@ final class MemoryTests: QuickJSTestCase {
                 for _ in 0..<8 {
                     let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in StubRenderer() })
                     hosts.append(host)
-                    weak var weakHost = host
+                    weak let weakHost = host
                     weakHosts.append { weakHost }
                 }
             }
