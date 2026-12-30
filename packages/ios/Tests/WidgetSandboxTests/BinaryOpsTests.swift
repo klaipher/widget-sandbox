@@ -73,7 +73,7 @@ final class BinaryOpsTests: QuickJSTestCase {
             let deadline = Date().addingTimeInterval(10)
             while !(host.diagnostics.rendered || host.diagnostics.dead != nil) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
             RunLoop.main.run(until: Date().addingTimeInterval(1.0))
-            let validator = Mirror(reflecting: host).children.first { $0.label == "validator" }?.value as! TrustedValidator
+            let validator = try XCTUnwrap(Mirror(reflecting: host).children.first { $0.label == "validator" }?.value as? TrustedValidator)
             return (renderer.messages, validator.usesNativeModel)
         }
         let json = try host([])

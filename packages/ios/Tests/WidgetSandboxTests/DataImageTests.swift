@@ -15,8 +15,8 @@ final class DataImageTests: QuickJSTestCase {
 
     static func base64(_ bytes: [UInt8]) -> String { Data(bytes).base64EncodedString() }
     static func latin1(_ text: String) -> [UInt8] { text.unicodeScalars.map { UInt8(truncatingIfNeeded: $0.value) } }
-    static func u32be(_ n: Int) -> [UInt8] { [UInt8(n >> 24 & 255), UInt8(n >> 16 & 255), UInt8(n >> 8 & 255), UInt8(n & 255)] }
-    static func u16le(_ n: Int) -> [UInt8] { [UInt8(n & 255), UInt8(n >> 8 & 255)] }
+    static func u32be(_ n: Int) -> [UInt8] { [UInt8(clamping: n >> 24 & 255), UInt8(clamping: n >> 16 & 255), UInt8(clamping: n >> 8 & 255), UInt8(clamping: n & 255)] }
+    static func u16le(_ n: Int) -> [UInt8] { [UInt8(clamping: n & 255), UInt8(clamping: n >> 8 & 255)] }
     /// The signature and IHDR of a PNG claiming `width` × `height`: all a decoder reads before it allocates.
     static func pngHeader(_ width: Int, _ height: Int) -> String {
         "data:image/png;base64," + base64([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52] + u32be(width) + u32be(height) + [8, 6, 0, 0, 0])
@@ -34,7 +34,7 @@ final class DataImageTests: QuickJSTestCase {
     static func jpegWithSegments(_ lengths: [Int]) -> [UInt8] {
         var bytes: [UInt8] = [0xff, 0xd8]
         for length in lengths {
-            let marker: [UInt8] = [0xff, 0xe1, UInt8((length + 2) >> 8), UInt8((length + 2) & 255)]
+            let marker: [UInt8] = [0xff, 0xe1, UInt8(clamping: (length + 2) >> 8), UInt8(clamping: (length + 2) & 255)]
             bytes += marker
             bytes += [UInt8](repeating: 0x41, count: length)
         }
@@ -49,7 +49,7 @@ final class DataImageTests: QuickJSTestCase {
     /// A 1 × 1 GIF whose frame comes after a comment of `count` sub-blocks of `size` bytes.
     static func gifWithBlocks(_ count: Int, _ size: Int) -> String {
         var bytes = latin1("GIF89a") + [1, 0, 1, 0, 0, 0, 0, 0x21, 0xfe]
-        let block = [UInt8(size)] + [UInt8](repeating: 0x41, count: size)
+        let block = [UInt8(clamping: size)] + [UInt8](repeating: 0x41, count: size)
         for _ in 0..<count { bytes += block }
         bytes += [0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0, 0x3b]
         return "data:image/gif;base64," + base64(bytes)
@@ -69,18 +69,18 @@ final class DataImageTests: QuickJSTestCase {
     static func percentEncoded(_ bytes: [UInt8], pad: Bool = true) -> String {
         bytes.map { "%" + (pad && $0 < 16 ? "0" : "") + String($0, radix: 16) }.joined()
     }
-    static func body(_ url: String) -> String { String(url[url.index(after: url.firstIndex(of: ",")!)...]) }
+    static func body(_ url: String) throws -> String { String(url[url.index(after: try XCTUnwrap(url.firstIndex(of: ",")))...]) }
 
     private static func size(_ url: String) -> [Int]? { URLPolicy.dataImageSize(url).map { [$0.width, $0.height] } }
     /// The profile's image types, as the bundle gives them to the native model.
-    private static let mime: Set<String> = NativeValidatorTables(json: Rig(native: true).validator.tablesJSON())?.mime ?? []
+    private static let mime: Set<String> = NativeValidatorTables(json: (try? Rig(native: true))?.validator.tablesJSON() ?? "")?.mime ?? []
     private static func check(_ url: String) -> String? { URLPolicy.check(url, image: true, mime: mime) }
     private static func decoded(_ url: String) -> Int { URLPolicy.dataImageScan(url).decodedCharacters }
 
     /// How many times as long a scan of `url` takes as parsing the message that brings it (an `attr` op), which the host
     /// pays for every op anyway: the least of rounds that take turns, so that a busy machine slows both alike.
-    private static func scanCost(_ url: String) -> Double {
-        let message = try! JSONSerialization.data(withJSONObject: [["op": "attr", "id": 1, "name": "src", "value": url] as [String: Any]])
+    private static func scanCost(_ url: String) throws -> Double {
+        let message = try JSONSerialization.data(withJSONObject: [["op": "attr", "id": 1, "name": "src", "value": url] as [String: Any]])
         var scan = Double.infinity, parse = Double.infinity, sink = 0
         for _ in 0..<9 {
             var start = CFAbsoluteTimeGetCurrent()
@@ -99,29 +99,33 @@ final class DataImageTests: QuickJSTestCase {
 
     // MARK: the same verdict as the validator bundle's checkUrl
 
-    private var bundle: Rig!
-    private var native: Rig!
+    private var _bundle: Rig?
+    private var bundle: Rig { get throws { try XCTUnwrap(_bundle) } }
+    private var _native: Rig?
+    private var native: Rig { get throws { try XCTUnwrap(_native) } }
     /// For a URL past strict's 8 KB attribute cap, which stops the widget before the URL is looked at
     /// (StrictLimitsTests): compat takes it, and the image check is the same under both policies.
-    private var bundleCompat: Rig!
-    private var nativeCompat: Rig!
+    private var _bundleCompat: Rig?
+    private var bundleCompat: Rig { get throws { try XCTUnwrap(_bundleCompat) } }
+    private var _nativeCompat: Rig?
+    private var nativeCompat: Rig { get throws { try XCTUnwrap(_nativeCompat) } }
     private var nextId = 10
 
-    override func setUp() {
-        super.setUp()
-        bundle = Rig(native: false, policy: .strict)
-        native = Rig(native: true, policy: .strict)
-        bundleCompat = Rig(native: false, policy: .compat)
-        nativeCompat = Rig(native: true, policy: .compat)
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        _bundle = try Rig(native: false, policy: .strict)
+        _native = try Rig(native: true, policy: .strict)
+        _bundleCompat = try Rig(native: false, policy: .compat)
+        _nativeCompat = try Rig(native: true, policy: .compat)
         let setup = "[{\"op\":\"el\",\"id\":2,\"tag\":\"html\",\"attrs\":{}},{\"op\":\"el\",\"id\":3,\"tag\":\"body\"},{\"op\":\"el\",\"id\":4,\"tag\":\"svg\",\"ns\":\"svg\"},{\"op\":\"ins\",\"parent\":1,\"id\":2,\"before\":null},{\"op\":\"ins\",\"parent\":2,\"id\":3,\"before\":null},{\"op\":\"ins\",\"parent\":3,\"id\":4,\"before\":null}]"
-        for rig in [bundle, native, bundleCompat, nativeCompat] { _ = rig!.json(setup) }
+        for rig in [try bundle, try native, try bundleCompat, try nativeCompat] { _ = try XCTUnwrap(rig).json(setup) }
     }
 
     override func tearDown() {
-        bundle = nil
-        native = nil
-        bundleCompat = nil
-        nativeCompat = nil
+        _bundle = nil
+        _native = nil
+        _bundleCompat = nil
+        _nativeCompat = nil
         super.tearDown()
     }
 
@@ -129,7 +133,7 @@ final class DataImageTests: QuickJSTestCase {
     /// through the script validator and the native model (strict; compat for a URL past strict's attribute cap): the
     /// same ops and diagnostics out. Returns the `src` the native model gave the `<img>`.
     @discardableResult
-    private func sameVerdict(_ url: String, _ label: String = "", file: StaticString = #filePath, line: UInt = #line) -> String? {
+    private func sameVerdict(_ url: String, _ label: String = "", file: StaticString = #filePath, line: UInt = #line) throws -> String? {
         let img = nextId, image = nextId + 1
         nextId += 2
         let ops: [[String: Any]] = [
@@ -139,10 +143,10 @@ final class DataImageTests: QuickJSTestCase {
             ["op": "el", "id": image, "tag": "image", "ns": "svg", "attrs": ["href": url]],
             ["op": "ins", "parent": 4, "id": image, "before": NSNull()],
         ]
-        let batch = String(decoding: try! JSONSerialization.data(withJSONObject: ops), as: UTF8.self)
+        let batch = String(decoding: try JSONSerialization.data(withJSONObject: ops), as: UTF8.self)
         let strict = url.utf16.count <= 8192
-        let expected = (strict ? bundle : bundleCompat).json(batch), got = (strict ? native : nativeCompat).json(batch)
-        XCTAssertNil(native.validator.stopped, file: file, line: line)
+        let expected = (strict ? try bundle : try bundleCompat).json(batch), got = (strict ? try native : try nativeCompat).json(batch)
+        XCTAssertNil(try native.validator.stopped, file: file, line: line)
         let name = label.isEmpty ? String(url.prefix(60)) : label
         XCTAssertEqual(got.0, expected.0, "ops: \(name)", file: file, line: line)
         XCTAssertEqual(got.2, expected.2, "diagnostics: \(name)", file: file, line: line)
@@ -167,7 +171,7 @@ final class DataImageTests: QuickJSTestCase {
                 guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
                 let attack = file.path.contains("/corpus/attacks/")
                 for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                    let url = String(text[Range(match.range, in: text)!])
+                    let url = String(text[try XCTUnwrap(Range(match.range, in: text))])
                     if attack { attacks.insert(url) } else { urls.insert(url) }
                 }
             }
@@ -182,20 +186,20 @@ final class DataImageTests: QuickJSTestCase {
             .flatMap { Range($0.range(at: 1), in: limits) }.map { String(limits[$0]) })
         XCTAssertEqual(Self.size(big), [1025, 1024])
         XCTAssertNil(Self.check(big))
-        XCTAssertNotEqual(sameVerdict(big, "auto/19-limits img-big"), big)
+        XCTAssertNotEqual(try sameVerdict(big, "auto/19-limits img-big"), big)
         urls.remove(big)
         XCTAssertGreaterThan(urls.count, 3, "\(urls.count) images")
         for url in urls.sorted() {
             let size = Self.size(url)
             XCTAssertTrue(size.map { $0[0] * $0[1] <= URLPolicy.maxImagePixels } ?? false, "\(url.prefix(60)): \(String(describing: size))")
             XCTAssertEqual(Self.check(url), url)
-            XCTAssertEqual(sameVerdict(url), url)
+            XCTAssertEqual(try sameVerdict(url), url)
         }
-        for url in attacks.subtracting(urls).sorted() { sameVerdict(url, "corpus/attacks: \(url.prefix(60))") }
+        for url in attacks.subtracting(urls).sorted() { try sameVerdict(url, "corpus/attacks: \(url.prefix(60))") }
         print("data: images of the corpora: \(urls.count) taken, \(attacks.subtracting(urls).count) of corpus/attacks compared with the bundle")
     }
 
-    func testRefusesAnImageWhoseHeaderClaimsMorePixelsThanABitmapMayHold() {
+    func testRefusesAnImageWhoseHeaderClaimsMorePixelsThanABitmapMayHold() throws {
         XCTAssertEqual(URLPolicy.maxImagePixels, 1024 * 1024)
         XCTAssertEqual(Self.size(Self.pngHeader(4096, 4096)), [4096, 4096])
         XCTAssertNotNil(Self.check(Self.pngHeader(1024, 1024)))
@@ -209,13 +213,13 @@ final class DataImageTests: QuickJSTestCase {
         XCTAssertNil(Self.check(Self.gif((65535, 65535), [0, 0, 1, 1])))
         for url in [Self.pngHeader(1024, 1024), Self.pngHeader(4096, 256), Self.pngHeader(1025, 1024), Self.pngHeader(1024, 1025), Self.pngHeader(4096, 4096), Self.pngHeader(4097, 4096),
                     Self.pngHeader(65535, 65535), Self.pngHeader(0xffff_ffff, 0xffff_ffff), Self.pngHeader(0, 7), Self.gif((65535, 65535), [0, 0, 1, 1]), Self.gif((1024, 1024), [0, 0, 1, 1]), Self.gif((1, 1), [1000, 0, 25, 1024])] {
-            sameVerdict(url)
+            try sameVerdict(url)
         }
-        XCTAssertEqual(sameVerdict(Self.pngHeader(1024, 1024)), Self.pngHeader(1024, 1024))
-        XCTAssertNotEqual(sameVerdict(Self.pngHeader(1025, 1024)), Self.pngHeader(1025, 1024), "the placeholder, as for a refused URL")
+        XCTAssertEqual(try sameVerdict(Self.pngHeader(1024, 1024)), Self.pngHeader(1024, 1024))
+        XCTAssertNotEqual(try sameVerdict(Self.pngHeader(1025, 1024)), Self.pngHeader(1025, 1024), "the placeholder, as for a refused URL")
     }
 
-    func testBoundsAGIFByItsFirstFrameTooWhereThatFrameReachesPastTheLogicalScreen() {
+    func testBoundsAGIFByItsFirstFrameTooWhereThatFrameReachesPastTheLogicalScreen() throws {
         XCTAssertEqual(Self.size(Self.gif((100, 100), [10, 10, 5, 5])), [100, 100])
         XCTAssertEqual(Self.size(Self.gif((100, 100), [90, 0, 20, 10])), [110, 100])
         XCTAssertEqual(Self.size(Self.gif((1, 1), [0, 0, 8192, 8192])), [8192, 8192])
@@ -228,36 +232,36 @@ final class DataImageTests: QuickJSTestCase {
         bytes += [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0, 0x3b]
         let crowded = "data:image/gif;base64," + Self.base64(bytes)
         XCTAssertEqual(Self.check(crowded), URLPolicy.brokenImage)
-        for url in [Self.gif((100, 100), [10, 10, 5, 5]), Self.gif((100, 100), [90, 0, 20, 10]), Self.gif((1, 1), [0, 0, 8192, 8192]), Self.gif((1, 1))] { sameVerdict(url) }
-        sameVerdict(crowded, "20000 GIF extensions")
+        for url in [Self.gif((100, 100), [10, 10, 5, 5]), Self.gif((100, 100), [90, 0, 20, 10]), Self.gif((1, 1), [0, 0, 8192, 8192]), Self.gif((1, 1))] { try sameVerdict(url) }
+        try sameVerdict(crowded, "20000 GIF extensions")
     }
 
-    func testTakesAWholeLosslessWebPShorterThanTheOtherChunksNeed() {
+    func testTakesAWholeLosslessWebPShorterThanTheOtherChunksNeed() throws {
         let webp = "data:image/webp;base64,UklGRhQAAABXRUJQVlA4TAgAAAAvAAAAAIiICA=="
         XCTAssertEqual(Self.size(webp), [1, 1])
         XCTAssertEqual(Self.check(webp), webp)
-        XCTAssertEqual(sameVerdict(webp), webp)
+        XCTAssertEqual(try sameVerdict(webp), webp)
     }
 
-    func testLeavesTheURLsFragmentOutOfTheBodyAsFetchDoes() {
+    func testLeavesTheURLsFragmentOutOfTheBodyAsFetchDoes() throws {
         let png = Self.pngHeader(2, 3)
-        let body = Self.body(png)
+        let body = try Self.body(png)
         let spacedWithFragment = png.replacingOccurrences(of: body, with: Self.spaced(body, every: 4)) + "#part"
         XCTAssertEqual(Self.size(spacedWithFragment), [2, 3])
         let small = Self.gif((1, 1), [0, 0, 1, 1]) + "#x"
         XCTAssertEqual(Self.size(small), [1, 1])
         XCTAssertEqual(Self.check(small), small)
-        sameVerdict(spacedWithFragment)
-        XCTAssertEqual(sameVerdict(small), small)
+        try sameVerdict(spacedWithFragment)
+        XCTAssertEqual(try sameVerdict(small), small)
         // a fragment before the comma: no body at all
-        sameVerdict("data:image/png;base64#x," + body)
+        try sameVerdict("data:image/png;base64#x," + body)
         XCTAssertEqual(Self.check("data:image/png;base64#x," + body), URLPolicy.brokenImage)
     }
 
-    func testReadsTheBodyAsFetchDoesPercentEncodedBase64WithSpaces() {
+    func testReadsTheBodyAsFetchDoesPercentEncodedBase64WithSpaces() throws {
         let png = Self.pngHeader(2, 3)
-        let body = Self.body(png)
-        let raw = [UInt8](Data(base64Encoded: body)!)
+        let body = try Self.body(png)
+        let raw = [UInt8](try XCTUnwrap(Data(base64Encoded: body)))
         let urls = [
             png.replacingOccurrences(of: body, with: Self.spaced(body, every: 4)),
             "data:image/png;base64," + body.replacingOccurrences(of: "+", with: "%2B").replacingOccurrences(of: "/", with: "%2F").replacingOccurrences(of: "=", with: "%3D"),
@@ -269,30 +273,30 @@ final class DataImageTests: QuickJSTestCase {
         ]
         for url in urls {
             XCTAssertEqual(Self.size(url), [2, 3], url)
-            sameVerdict(url)
+            try sameVerdict(url)
         }
         // not the base64 parameter: the body is the bytes as written
         for url in ["data:image/png;xbase64," + body, "data:image/png;base64x," + body, "data:image/png;base 64," + body] {
             XCTAssertNil(Self.size(url), url)
-            sameVerdict(url)
+            try sameVerdict(url)
         }
     }
 
-    func testBreaksBytesOfAnotherFormatOrNoneBehindAnImageType() {
+    func testBreaksBytesOfAnotherFormatOrNoneBehindAnImageType() throws {
         // BMP, outside the profile
         let bmp = "data:image/png;base64," + Self.base64([0x42, 0x4d] + [UInt8](repeating: 0, count: 52))
         for url in [bmp, "data:image/png;base64,AAAA", "data:image/png;base64,!!", URLPolicy.brokenImage, "data:image/png;base64,AA==", "data:image/gif,x", " \u{1}data:image/gif,x "] {
             XCTAssertEqual(Self.check(url), URLPolicy.brokenImage, url)
-            XCTAssertEqual(sameVerdict(url), URLPolicy.brokenImage, url)
+            XCTAssertEqual(try sameVerdict(url), URLPolicy.brokenImage, url)
         }
         // a type outside the profile, or a URL that is no data: image: refused before its bytes are read
         for url in ["data:image/svg+xml,<svg/>", "data:image/bmp;base64,Qk0=", "data:image/png", "data:image/png;x", "blob:x", "javascript:x"] {
             XCTAssertNil(Self.check(url), url)
-            sameVerdict(url)
+            try sameVerdict(url)
         }
     }
 
-    func testFindsAJPEGsSizePastTheSegmentsBeforeItInEveryEncodingAndNoFurtherThan64KB() {
+    func testFindsAJPEGsSizePastTheSegmentsBeforeItInEveryEncodingAndNoFurtherThan64KB() throws {
         let jpeg = Self.jpegWithSegments([30000, 32000])
         let body = Self.base64(jpeg)
         for url in [
@@ -302,48 +306,48 @@ final class DataImageTests: QuickJSTestCase {
             "data:image/jpeg," + Self.percentEncoded(jpeg),
         ] {
             XCTAssertEqual(Self.size(url), [16, 16], String(url.prefix(40)))
-            XCTAssertEqual(sameVerdict(url, String(url.prefix(40))), url)
+            XCTAssertEqual(try sameVerdict(url, String(url.prefix(40))), url)
         }
         let far = "data:image/jpeg;base64," + Self.base64(Self.jpegWithSegments([65533]))
         XCTAssertEqual(Self.check(far), URLPolicy.brokenImage)
-        sameVerdict(far, "a frame header past 64 KB")
+        try sameVerdict(far, "a frame header past 64 KB")
     }
 
-    func testKeepsTheBytesWhereTheBrowserHasThemAPercentUIsNoEscapeAPairOfSurrogatesIsOneCharacter() {
+    func testKeepsTheBytesWhereTheBrowserHasThemAPercentUIsNoEscapeAPairOfSurrogatesIsOneCharacter() throws {
         // the browser's bytes: the body as UTF-8, percent-decoded (%u is left alone)
         func app(_ payload: String, escapes: Int = 0, length: Int? = nil) -> String {
             // the segment's length in the browser's bytes: an escape `%XX` is one
             let length = length ?? payload.utf8.count - 2 * escapes + 2
-            return "%FF%D8%FF%E1" + Self.percentEncoded([UInt8(length >> 8), UInt8(length & 255)]) + payload + Self.sof16
+            return "%FF%D8%FF%E1" + Self.percentEncoded([UInt8(clamping: length >> 8), UInt8(clamping: length & 255)]) + payload + Self.sof16
         }
         let escape = "data:image/jpeg," + app("x%u0041y")
         XCTAssertEqual(Self.size(escape), [16, 16])
-        sameVerdict(escape)
+        try sameVerdict(escape)
         // the high surrogate on the last character the decoder reads at first
-        let prefix = app("").range(of: "%FF%C0")!.lowerBound.utf16Offset(in: app(""))
+        let prefix = try XCTUnwrap(app("").range(of: "%FF%C0")).lowerBound.utf16Offset(in: app(""))
         let pair = "data:image/jpeg," + app(String(repeating: "a", count: 4095 - prefix) + "😀" + String(repeating: "b", count: 100))
         XCTAssertEqual(Self.size(pair), [16, 16])
-        sameVerdict(pair, "a surrogate pair across the decoder's first part")
+        try sameVerdict(pair, "a surrogate pair across the decoder's first part")
         // an escape cut by the first part, and one at the very end
         for cut in [4094, 4095] {
             let url = "data:image/jpeg," + app(String(repeating: "a", count: cut - prefix) + "%41" + String(repeating: "b", count: 100), escapes: 1)
             XCTAssertEqual(Self.size(url), [16, 16], "escape at \(cut)")
-            sameVerdict(url, "an escape at \(cut)")
+            try sameVerdict(url, "an escape at \(cut)")
         }
-        sameVerdict("data:image/png,%89PNG%0D%0A%1A%0A%00%00%00%0DIHDR%00%00%00%02%00%00%00%03%0")
+        try sameVerdict("data:image/png,%89PNG%0D%0A%1A%0A%00%00%00%0DIHDR%00%00%00%02%00%00%00%03%0")
         // canonically equivalent characters are other bytes (é is two, e and U+0301 three), checked one after the other:
         // the last image remembered is the same characters, not an equivalent string
         let composed = "data:image/jpeg," + app("\u{e9}"), decomposed = "data:image/jpeg," + app("e\u{301}", length: 4)
         XCTAssertEqual(composed, decomposed, "Swift's == takes them for one string")
         XCTAssertEqual(Self.check(composed), composed)
         XCTAssertEqual(Self.check(decomposed), URLPolicy.brokenImage)
-        XCTAssertEqual(sameVerdict(composed, "é"), composed)
-        XCTAssertEqual(sameVerdict(decomposed, "e and U+0301"), URLPolicy.brokenImage)
+        XCTAssertEqual(try sameVerdict(composed, "é"), composed)
+        XCTAssertEqual(try sameVerdict(decomposed, "e and U+0301"), URLPolicy.brokenImage)
     }
 
     // MARK: url-policy-images.test.ts, 'url policy: data: image scans at their worst'
 
-    func testWalksAJPEGToItsFrameHeaderInAtMost1024StepsEachAReadInPlace() {
+    func testWalksAJPEGToItsFrameHeaderInAtMost1024StepsEachAReadInPlace() throws {
         XCTAssertEqual(Self.size("data:image/jpeg;base64," + Self.base64(Self.jpegWithFill(1024))), [16, 16])
         XCTAssertNil(Self.size("data:image/jpeg;base64," + Self.base64(Self.jpegWithFill(1025))))
         var restart: [UInt8] = [0xff, 0xd8], empty: [UInt8] = [0xff, 0xd8]
@@ -355,44 +359,44 @@ final class DataImageTests: QuickJSTestCase {
             XCTAssertEqual(Self.check(url), URLPolicy.brokenImage, name)
             let decoded = Self.decoded(url)
             XCTAssertLessThanOrEqual(decoded, 2 * 4096, "\(name): \(decoded) characters decoded")
-            let cost = Self.scanCost(url)
+            let cost = try Self.scanCost(url)
             XCTAssertLessThan(cost, Self.costBound, "\(name): \(cost) parses of its message")
-            sameVerdict(url, name)
+            try sameVerdict(url, name)
         }
         // percent-encoded, which is decoded from its start: as far as the steps go
         let percent = "data:image/jpeg," + Self.percentEncoded(fill, pad: false)
         XCTAssertEqual(Self.check(percent), URLPolicy.brokenImage)
-        let cost = Self.scanCost(percent)
+        let cost = try Self.scanCost(percent)
         XCTAssertLessThan(cost, Self.costBound, "percent-encoded fill bytes: \(cost) parses of its message")
-        sameVerdict(percent, "percent-encoded fill bytes")
+        try sameVerdict(percent, "percent-encoded fill bytes")
         // a frame header past 62 KB of segments: the windows the steps land in
         let far = "data:image/jpeg;base64," + Self.base64(Self.jpegWithSegments([30000, 32000]))
         XCTAssertEqual(Self.size(far), [16, 16])
         XCTAssertLessThanOrEqual(Self.decoded(far), 3 * 4096)
-        for steps in [1024, 1025] { sameVerdict("data:image/jpeg;base64," + Self.base64(Self.jpegWithFill(steps)), "\(steps) fill bytes") }
+        for steps in [1024, 1025] { try sameVerdict("data:image/jpeg;base64," + Self.base64(Self.jpegWithFill(steps)), "\(steps) fill bytes") }
     }
 
-    func testWalksAGIFToItsFirstFrameInAtMost4096SubBlocksEachAReadInPlace() {
+    func testWalksAGIFToItsFirstFrameInAtMost4096SubBlocksEachAReadInPlace() throws {
         XCTAssertEqual(Self.size(Self.gifWithBlocks(4095, 1)), [1, 1])
         XCTAssertNil(Self.size(Self.gifWithBlocks(4096, 1)))
         // the farthest the steps reach: 4095 sub-blocks to 61 KB in, decoded once
         let far = Self.gifWithBlocks(4095, 14)
         XCTAssertEqual(Self.size(far), [1, 1])
         var decoded = Self.decoded(far)
-        XCTAssertLessThanOrEqual(decoded, Self.body(far).utf16.count + 1 + 4096, "\(decoded) characters decoded")
-        var cost = Self.scanCost(far)
+        XCTAssertLessThanOrEqual(decoded, try Self.body(far).utf16.count + 1 + 4096, "\(decoded) characters decoded")
+        var cost = try Self.scanCost(far)
         XCTAssertLessThan(cost, Self.costBound, "\(cost) parses of its message")
         // one-byte sub-blocks to 64 KB
         let tiny = Self.gifWithBlocks(32000, 1)
         XCTAssertEqual(Self.check(tiny), URLPolicy.brokenImage)
         decoded = Self.decoded(tiny)
         XCTAssertLessThanOrEqual(decoded, 3 * 4096, "\(decoded) characters decoded")
-        cost = Self.scanCost(tiny)
+        cost = try Self.scanCost(tiny)
         XCTAssertLessThan(cost, Self.costBound, "\(cost) parses of its message")
-        for (label, url) in [("4095 sub-blocks", Self.gifWithBlocks(4095, 1)), ("4096 sub-blocks", Self.gifWithBlocks(4096, 1)), ("far", far), ("tiny", tiny)] { sameVerdict(url, label) }
+        for (label, url) in [("4095 sub-blocks", Self.gifWithBlocks(4095, 1)), ("4096 sub-blocks", Self.gifWithBlocks(4096, 1)), ("far", far), ("tiny", tiny)] { try sameVerdict(url, label) }
     }
 
-    func testReadsAPNGsOrAWebPsSizeFromTheBodysFirstWindowWhateverFollows() {
+    func testReadsAPNGsOrAWebPsSizeFromTheBodysFirstWindowWhateverFollows() throws {
         let tail = [UInt8](repeating: 0, count: 65000)
         let images: [(String, [UInt8], [Int])] = [
             ("png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52] + Self.u32be(2) + Self.u32be(3) + [8, 6, 0, 0, 0], [2, 3]),
@@ -405,15 +409,15 @@ final class DataImageTests: QuickJSTestCase {
             XCTAssertEqual(Self.size(url), size, String(url.prefix(50)))
             let decoded = Self.decoded(url)
             XCTAssertLessThanOrEqual(decoded, 4096, "\(url.prefix(50)): \(decoded) characters decoded")
-            let cost = Self.scanCost(url)
+            let cost = try Self.scanCost(url)
             XCTAssertLessThan(cost, Self.costBound, "\(url.prefix(50)): \(cost) parses of its message")
-            XCTAssertEqual(sameVerdict(url, String(url.prefix(50))), url)
+            XCTAssertEqual(try sameVerdict(url, String(url.prefix(50))), url)
             // the header alone, too short for the chunk it names
-            sameVerdict("data:image/\(type);base64," + Self.base64(Array(header.prefix(header.count - 1))), "\(type) cut short")
+            try sameVerdict("data:image/\(type);base64," + Self.base64(Array(header.prefix(header.count - 1))), "\(type) cut short")
         }
     }
 
-    func testTriesABodyThatIsNoBase64OnceHoweverManySignaturesAreLookedForAfter() {
+    func testTriesABodyThatIsNoBase64OnceHoweverManySignaturesAreLookedForAfter() throws {
         let valid = Self.base64([UInt8](repeating: 0x41, count: 48000))
         let broken = [
             ("a character no base64 has", "data:image/png;base64,!" + valid.dropFirst()),
@@ -425,9 +429,9 @@ final class DataImageTests: QuickJSTestCase {
             XCTAssertEqual(Self.check(url), URLPolicy.brokenImage, name)
             let decoded = Self.decoded(url)
             XCTAssertLessThanOrEqual(decoded, 4096, "\(name): \(decoded) characters decoded")
-            let cost = Self.scanCost(url)
+            let cost = try Self.scanCost(url)
             XCTAssertLessThan(cost, Self.costBound, "\(name): \(cost) parses of its message")
-            sameVerdict(url, name)
+            try sameVerdict(url, name)
         }
         // a short one, whose message costs next to nothing to parse: one try
         XCTAssertEqual(Self.decoded("data:image/png;base64,!!"), 2)

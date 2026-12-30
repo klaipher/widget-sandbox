@@ -3,8 +3,8 @@ import XCTest
 
 final class FirstContentTests: QuickJSTestCase {
     @MainActor
-    func testSizeReportedWhileApplyingOpsCountsAsFirstContent() {
-        let host = try! WidgetHost(html: "<div style='height:120px'>Hello</div>", theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in SynchronousSizeRenderer() })
+    func testSizeReportedWhileApplyingOpsCountsAsFirstContent() throws {
+        let host = try WidgetHost(html: "<div style='height:120px'>Hello</div>", theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in SynchronousSizeRenderer() })
         defer { host.destroy() }
         let deadline = Date().addingTimeInterval(5)
         while host.diagnostics.firstContentMs == nil && Date() < deadline {

@@ -52,33 +52,33 @@ final class TypedDeliveryTests: QuickJSTestCase {
         }
     }
 
-    private func run(typed: Bool) -> (messages: [String], typedBatches: Int, nativeCanvas: Int) {
+    private func run(typed: Bool) throws -> (messages: [String], typedBatches: Int, nativeCanvas: Int) {
         var options = WidgetHost.Options()
         options.policy = .strict
         options.asyncValidation = true
         options.features = ["canvasWords"]
         let typedRenderer = TypedRenderer()
         let jsonRenderer = RecordingRenderer()
-        let host = try! WidgetHost(html: Self.widget, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in typed ? typedRenderer as (any Renderer) : jsonRenderer as (any Renderer) })
+        let host = try WidgetHost(html: Self.widget, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in typed ? typedRenderer as (any Renderer) : jsonRenderer as (any Renderer) })
         defer { host.destroy() }
         let deadline = Date().addingTimeInterval(10)
         while !(host.diagnostics.rendered || host.diagnostics.dead != nil) && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         let fields = Dictionary(Mirror(reflecting: host).children.compactMap { c in c.label.map { ($0, c.value) } }, uniquingKeysWith: { a, _ in a })
-        let engine = fields["engine"] as! SandboxEngine
+        let engine = try XCTUnwrap(fields["engine"] as? SandboxEngine)
         for frame in 0..<8 {
             engine.frame(time: Double(frame) * 16)
             engine.queue.sync {}
             RunLoop.main.run(until: Date().addingTimeInterval(0.03))
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        let validator = fields["validator"] as! TrustedValidator
+        let validator = try XCTUnwrap(fields["validator"] as? TrustedValidator)
         let native = validator.thread.sync { validator.nativeCanvasBatches }
         return (typed ? typedRenderer.inner.messages : jsonRenderer.messages, typedRenderer.typedBatches, native)
     }
 
-    func testTypedRendererGetsTheSameOpsAsAJSONRenderer() {
-        let json = run(typed: false)
-        let typed = run(typed: true)
+    func testTypedRendererGetsTheSameOpsAsAJSONRenderer() throws {
+        let json = try run(typed: false)
+        let typed = try run(typed: true)
         XCTAssertEqual(json.nativeCanvas, 0)
         XCTAssertGreaterThan(typed.typedBatches, 3)
         XCTAssertGreaterThan(typed.nativeCanvas, 0, "canvas word batches were validated natively")

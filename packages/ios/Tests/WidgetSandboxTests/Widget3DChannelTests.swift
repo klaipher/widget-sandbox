@@ -92,7 +92,7 @@ final class Widget3DChannelTests: QuickJSTestCase {
         }
     }
 
-    private func host(_ html: String, backend: FakeBackend = FakeBackend(), pools: Bool = false, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall, engine: QuickJSBackend = .native) -> (WidgetHost, SurfaceRenderer, Widget3DChannel) {
+    private func host(_ html: String, backend: FakeBackend = FakeBackend(), pools: Bool = false, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall, engine: QuickJSBackend = .native) throws -> (WidgetHost, SurfaceRenderer, Widget3DChannel) {
         let renderer = SurfaceRenderer()
         let channel = Widget3DChannel(backend: backend, maxBytesPerCall: maxBytesPerCall)
         var options = WidgetHost.Options()
@@ -103,7 +103,7 @@ final class Widget3DChannelTests: QuickJSTestCase {
         let pooledBackend = EnginePool.shared.backend
         if pools { EnginePool.shared.backend = engine }
         defer { if pools { EnginePool.shared.backend = pooledBackend } }
-        let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
         return (host, renderer, channel)
     }
 
@@ -111,9 +111,9 @@ final class Widget3DChannelTests: QuickJSTestCase {
         host.diagnostics.logs.map { $0.text }.joined(separator: "\n")
     }
 
-    func testSurfaceReachesTheRendererAndTheHostFunctionIsHidden() {
+    func testSurfaceReachesTheRendererAndTheHostFunctionIsHidden() throws {
         let backend = FakeBackend()
-        let (host, renderer, channel) = host("""
+        let (host, renderer, channel) = try host("""
         <div id="s"></div>
         <script>
         const ok = gl3d.bind(1);
@@ -134,18 +134,18 @@ final class Widget3DChannelTests: QuickJSTestCase {
         XCTAssertEqual(surface?.lock.withLock { surface?.paused }, false)
     }
 
-    func testAdapterFailureStillHidesTheHostFunction() {
+    func testAdapterFailureStillHidesTheHostFunction() throws {
         let backend = FakeBackend()
         backend.adapterSource = "(function (h) { globalThis.leak = h; throw new Error('boom'); })"
-        let (host, _, _) = host("<script>console.log('host:' + typeof __tw3d + ' leak:' + typeof leak)</script>", backend: backend)
+        let (host, _, _) = try host("<script>console.log('host:' + typeof __tw3d + ' leak:' + typeof leak)</script>", backend: backend)
         defer { host.destroy() }
         wait { logs(host).contains("host:") }
         XCTAssertTrue(logs(host).contains("host:undefined"), logs(host))
         XCTAssertTrue(host.diagnostics.diags["3d"] != nil, "\(host.diagnostics.diags)")
     }
 
-    func testSurfacesAreCappedAndForgedTokensGetNoLayer() {
-        let (host, renderer, channel) = host("""
+    func testSurfacesAreCappedAndForgedTokensGetNoLayer() throws {
+        let (host, renderer, channel) = try host("""
         <script>
         let bound = 0;
         for (let i = 1; i <= 40; i++) bound += gl3d.bind(i);
@@ -163,9 +163,9 @@ final class Widget3DChannelTests: QuickJSTestCase {
         XCTAssertNotNil(renderer.surfaceLayer?("1"))
     }
 
-    func testHugeBuffersAndTooManyArgumentsAreRejected() {
+    func testHugeBuffersAndTooManyArgumentsAreRejected() throws {
         let backend = FakeBackend()
-        let (host, _, _) = host("""
+        let (host, _, _) = try host("""
         <script>
         gl3d.bind(1);
         const big = new Float32Array(1 << 18);
@@ -187,9 +187,9 @@ final class Widget3DChannelTests: QuickJSTestCase {
         XCTAssertTrue(rejected.contains { $0.contains("2097152 bytes") }, "\(rejected)")
     }
 
-    func testCallsAfterDestroyDoNothingAndTheRendererIsReleased() {
+    func testCallsAfterDestroyDoNothingAndTheRendererIsReleased() throws {
         let backend = FakeBackend()
-        let (host, renderer, channel) = host("""
+        let (host, renderer, channel) = try host("""
         <div data-tw3d="1"></div>
         <script>gl3d.bind(1); globalThis.later = () => [gl3d.bind(2), gl3d.call('frame', 1, new Float32Array(4), 1), gl3d.call('size', 1)].join('|');</script>
         """, backend: backend)
@@ -212,12 +212,12 @@ final class Widget3DChannelTests: QuickJSTestCase {
         XCTAssertEqual(surface?.lock.withLock { surface?.calls }, [])
     }
 
-    func testPooledHostsInstallAFreshChannelEachTime() {
+    func testPooledHostsInstallAFreshChannelEachTime() throws {
         EnginePool.shared.prewarm(2)
         defer { EnginePool.shared.targetSize = 0 }
         var previous: Widget3DChannel?
         for round in 0 ..< 3 {
-            let (host, _, channel) = host("<script>console.log('r:' + gl3d.bind(1) + typeof __tw3d)</script>", pools: true)
+            let (host, _, channel) = try host("<script>console.log('r:' + gl3d.bind(1) + typeof __tw3d)</script>", pools: true)
             wait { logs(host).contains("r:") }
             XCTAssertTrue(logs(host).contains("r:1undefined"), "round \(round) \(logs(host))")
             XCTAssertFalse(channel === previous)
@@ -228,8 +228,8 @@ final class Widget3DChannelTests: QuickJSTestCase {
         }
     }
 
-    func testHostTeardownDestroysTheChannel() {
-        let (host, renderer, channel) = host("<script>gl3d.bind(1)</script>")
+    func testHostTeardownDestroysTheChannel() throws {
+        let (host, renderer, channel) = try host("<script>gl3d.bind(1)</script>")
         wait { channel.surfaceCount == 1 }
         host.destroy()
         wait { channel.isDestroyed && renderer.surfaceLayer == nil }
@@ -263,9 +263,9 @@ final class Widget3DChannelTests: QuickJSTestCase {
         channel.destroy()
     }
 
-    func testBorrowedBytesCopyAndPerChannelLimits() {
+    func testBorrowedBytesCopyAndPerChannelLimits() throws {
         let values: [UInt8] = [1, 2, 3, 4]
-        let copied = values.withUnsafeBytes { Widget3DBytes(borrowedPointer: $0.baseAddress!, length: $0.count, kind: .other).copy() }
+        let copied = try values.withUnsafeBytes { Widget3DBytes(borrowedPointer: try XCTUnwrap($0.baseAddress), length: $0.count, kind: .other).copy() }
         XCTAssertEqual(Array(copied), values)
         let channel = Widget3DChannel(backend: FakeBackend(), maxSurfaces: 1000, maxBytesPerCall: Int.max)
         XCTAssertEqual(channel.maxSurfaces, Widget3DChannel.defaultMaxSurfaces * 4)
@@ -276,7 +276,7 @@ final class Widget3DChannelTests: QuickJSTestCase {
     func testTheBoxedEngineGetsNoChannel() throws {
         try requireBoxedQuickJS()
         let backend = FakeBackend()
-        let (host, _, _) = self.host("<p id=o>x</p><script>document.getElementById('o').textContent = typeof gl3d + typeof __tw3d;</script>", backend: backend, engine: .boxed)
+        let (host, _, _) = try self.host("<p id=o>x</p><script>document.getElementById('o').textContent = typeof gl3d + typeof __tw3d;</script>", backend: backend, engine: .boxed)
         wait { host.diagnostics.rendered }
         XCTAssertNil(host.diagnostics.dead)
         XCTAssertEqual(host.diagnostics.diags["3d"]?.details.first, "not available on the boxed engine")

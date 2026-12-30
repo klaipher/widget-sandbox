@@ -28,9 +28,9 @@ final class HostDefaultsTests: QuickJSTestCase {
         }
     }
 
-    private func engine(of host: WidgetHost) -> SandboxEngine {
+    private func engine(of host: WidgetHost) throws -> SandboxEngine {
         let fields = Dictionary(Mirror(reflecting: host).children.compactMap { c in c.label.map { ($0, c.value) } }, uniquingKeysWith: { a, _ in a })
-        return fields["engine"] as! SandboxEngine
+        return try XCTUnwrap(fields["engine"] as? SandboxEngine)
     }
 
     func testDefaults() {
@@ -71,14 +71,14 @@ final class HostDefaultsTests: QuickJSTestCase {
         }
     }
 
-    func testWidgetRunsAfterRendererReady() {
+    func testWidgetRunsAfterRendererReady() throws {
         let renderer = DeferredRenderer()
-        let host = try! WidgetHost(html: "<p id='p'>x</p><script>document.getElementById('p').getBoundingClientRect();</script>", options: WidgetHost.Options(), rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: "<p id='p'>x</p><script>document.getElementById('p').getBoundingClientRect();</script>", options: WidgetHost.Options(), rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         XCTAssertTrue(renderer.loaded)
         pump(0.5) { false }
         XCTAssertFalse(host.diagnostics.loaded)
-        XCTAssertFalse(engine(of: host).isPrewarmed)
+        XCTAssertFalse(try engine(of: host).isPrewarmed)
         XCTAssertEqual(renderer.opsBatches, 0)
         let readyAt = Date()
         renderer.ready()
@@ -88,13 +88,13 @@ final class HostDefaultsTests: QuickJSTestCase {
         XCTAssertGreaterThan(renderer.opsBatches, 0)
     }
 
-    func testParallelBootPrewarmsWithoutRunningTheWidget() {
+    func testParallelBootPrewarmsWithoutRunningTheWidget() throws {
         let renderer = DeferredRenderer()
         var options = WidgetHost.Options()
         options.parallelBoot = true
-        let host = try! WidgetHost(html: "<p>x</p>", options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: "<p>x</p>", options: options, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
-        let engine = engine(of: host)
+        let engine = try engine(of: host)
         pump(5) { engine.isPrewarmed }
         XCTAssertTrue(engine.isPrewarmed)
         pump(0.3) { false }
@@ -104,11 +104,11 @@ final class HostDefaultsTests: QuickJSTestCase {
         XCTAssertTrue(host.diagnostics.loaded)
     }
 
-    func testStartBeforeRendererReady() {
+    func testStartBeforeRendererReady() throws {
         let renderer = DeferredRenderer()
         var options = WidgetHost.Options()
         options.startBeforeRendererReady = true
-        let host = try! WidgetHost(html: "<p>x</p>", options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: "<p>x</p>", options: options, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         pump(5) { host.diagnostics.loaded }
         XCTAssertTrue(host.diagnostics.loaded)
@@ -126,7 +126,7 @@ final class HostDefaultsTests: QuickJSTestCase {
         </script>
         """
 
-    private func checkBridgeAndLogsFollowOps(asyncValidation: Bool) {
+    private func checkBridgeAndLogsFollowOps(asyncValidation: Bool) throws {
         let renderer = RecordingRenderer()
         var options = WidgetHost.Options()
         options.asyncValidation = asyncValidation
@@ -137,7 +137,7 @@ final class HostDefaultsTests: QuickJSTestCase {
         options.memoryLimitBytes = 64 << 20
         var opsAtBridge: Bool?
         var opsAtLog: Bool?
-        let host = try! WidgetHost(html: Self.orderedWidget, options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: Self.orderedWidget, options: options, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         let opsSoFar = { renderer.messages.contains { $0.hasPrefix("{\"type\":\"ops\"") && $0.contains("item 2999") } }
         host.onAction = { action in if action == .ready { opsAtBridge = opsSoFar() } }
@@ -148,20 +148,20 @@ final class HostDefaultsTests: QuickJSTestCase {
         XCTAssertNil(host.diagnostics.dead)
     }
 
-    func testBridgeAndLogsFollowEarlierOpsWithSyncValidation() {
-        checkBridgeAndLogsFollowOps(asyncValidation: false)
+    func testBridgeAndLogsFollowEarlierOpsWithSyncValidation() throws {
+        try checkBridgeAndLogsFollowOps(asyncValidation: false)
     }
 
-    func testBridgeAndLogsFollowEarlierOpsWithAsyncValidation() {
-        checkBridgeAndLogsFollowOps(asyncValidation: true)
+    func testBridgeAndLogsFollowEarlierOpsWithAsyncValidation() throws {
+        try checkBridgeAndLogsFollowOps(asyncValidation: true)
     }
 
-    func testSyncValidationRunsOnTheExecutor() {
+    func testSyncValidationRunsOnTheExecutor() throws {
         let renderer = RecordingRenderer()
         var options = WidgetHost.Options()
         options.asyncValidation = false
         var mainOnly = true
-        let host = try! WidgetHost(html: "<p>x</p><script>document.body.appendChild(document.createElement('b'));</script>", options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: "<p>x</p><script>document.body.appendChild(document.createElement('b'));</script>", options: options, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         host.onChangeOnExecutor = { _ in if !Thread.isMainThread { mainOnly = false } }
         pump(5) { host.diagnostics.rendered }

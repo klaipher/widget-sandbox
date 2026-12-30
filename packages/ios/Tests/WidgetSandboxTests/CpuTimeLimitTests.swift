@@ -2,7 +2,7 @@ import XCTest
 @testable import WidgetSandbox
 
 final class CpuTimeLimitTests: QuickJSTestCase {
-    private func run(_ html: String, cpuLimitMs: Double, contention: Bool, timeout: TimeInterval = 20) -> WidgetDiagnostics {
+    private func run(_ html: String, cpuLimitMs: Double, contention: Bool, timeout: TimeInterval = 20) throws -> WidgetDiagnostics {
         var options = WidgetHost.Options()
         options.cpuLimitMs = cpuLimitMs
         nonisolated(unsafe) let stop = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
@@ -23,7 +23,7 @@ final class CpuTimeLimitTests: QuickJSTestCase {
             }
         }
         let renderer = RecordingRenderer()
-        let host = try! WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: html, theme: WidgetTheme(), width: 300, options: options, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         let deadline = Date().addingTimeInterval(timeout)
         while !(host.diagnostics.loaded || host.diagnostics.dead != nil) && Date() < deadline {
@@ -36,18 +36,18 @@ final class CpuTimeLimitTests: QuickJSTestCase {
 
     private let work = "<div id=o></div><script>var t=0;for(var i=0;i<1500000;i++){t+=Math.sqrt(i)%3;}document.getElementById('o').textContent=String(t);console.log('done');</script>"
 
-    func testBusyMachineDoesNotKillAWidgetWithinItsCPUBudget() {
-        let alone = run(work, cpuLimitMs: 5000, contention: false)
+    func testBusyMachineDoesNotKillAWidgetWithinItsCPUBudget() throws {
+        let alone = try run(work, cpuLimitMs: 5000, contention: false)
         XCTAssertTrue(alone.loaded)
         let limit = max(alone.stats.jsMs * 4, 100)
-        let loaded = run(work, cpuLimitMs: limit, contention: true)
+        let loaded = try run(work, cpuLimitMs: limit, contention: true)
         XCTAssertNil(loaded.dead, "jsMs alone \(alone.stats.jsMs), limit \(limit)")
         XCTAssertTrue(loaded.loaded)
     }
 
-    func testInfiniteLoopIsStillKilled() {
+    func testInfiniteLoopIsStillKilled() throws {
         let t0 = Date()
-        let result = run("<script>for(;;){}</script>", cpuLimitMs: 200, contention: false)
+        let result = try run("<script>for(;;){}</script>", cpuLimitMs: 200, contention: false)
         XCTAssertNotNil(result.dead)
         XCTAssertTrue(result.dead?.contains("CPU limit") ?? false, result.dead ?? "")
         XCTAssertLessThan(Date().timeIntervalSince(t0), 5)

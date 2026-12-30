@@ -8,17 +8,17 @@ final class SdkTests: QuickJSTestCase {
 
     // MARK: links
 
-    func testTapOpensOneNormalisedLinkAndBlocksTheSecond() {
-        let h = Harness("<button id='b'>go</button><script>document.getElementById('b').addEventListener('click',function(){TelegramWidget.openLink('HTTPS://Example.com/поиск');TelegramWidget.openLink('https://example.com/second');});</script>")
-        h.click(5)
+    func testTapOpensOneNormalisedLinkAndBlocksTheSecond() throws {
+        let h = try Harness("<button id='b'>go</button><script>document.getElementById('b').addEventListener('click',function(){TelegramWidget.openLink('HTTPS://Example.com/поиск');TelegramWidget.openLink('https://example.com/second');});</script>")
+        try h.click(5)
         h.pump { !h.privileged.isEmpty }
         h.settle()
-        XCTAssertEqual(h.actions, [.openLink(URL(string: "https://example.com/%D0%BF%D0%BE%D0%B8%D1%81%D0%BA")!)])
+        XCTAssertEqual(h.actions, [.openLink(try XCTUnwrap(URL(string: "https://example.com/%D0%BF%D0%BE%D0%B8%D1%81%D0%BA")))])
         XCTAssertEqual(h.blocked, 1)
     }
 
-    func testInvalidLinksThrowInTheWidgetAndReachNothing() {
-        let h = Harness("<script>var e=[];function t(m,u){try{TelegramWidget[m](u);}catch(x){e.push(m+':'+x.name);}}t('openLink','http://example.com/');t('openLink','https://t.me/x');t('openTelegramLink','tg://resolve?domain=x');t('openLink',42);console.log('errors='+e.join()+' send='+typeof TelegramWidget.sendMessage);</script>")
+    func testInvalidLinksThrowInTheWidgetAndReachNothing() throws {
+        let h = try Harness("<script>var e=[];function t(m,u){try{TelegramWidget[m](u);}catch(x){e.push(m+':'+x.name);}}t('openLink','http://example.com/');t('openLink','https://t.me/x');t('openTelegramLink','tg://resolve?domain=x');t('openLink',42);console.log('errors='+e.join()+' send='+typeof TelegramWidget.sendMessage);</script>")
         h.settle()
         XCTAssertTrue(h.logs.contains("errors=openLink:TypeError,openLink:TypeError,openTelegramLink:TypeError,openLink:TypeError send=undefined"), "\(h.logs)")
         XCTAssertEqual(h.actions, [])
@@ -26,31 +26,31 @@ final class SdkTests: QuickJSTestCase {
     }
 
     /// `window.open` and `<a href>` to a Telegram host go to openTelegramLink.
-    func testWindowOpenToTelegramHost() {
-        let h = Harness("<button id='b'>o</button><script>var w='?';document.getElementById('b').onclick=function(){w=window.open('https://telegram.me/x');console.log('w='+w);};</script>")
-        h.click(5)
+    func testWindowOpenToTelegramHost() throws {
+        let h = try Harness("<button id='b'>o</button><script>var w='?';document.getElementById('b').onclick=function(){w=window.open('https://telegram.me/x');console.log('w='+w);};</script>")
+        try h.click(5)
         h.pump { !h.privileged.isEmpty }
-        XCTAssertEqual(h.actions, [.openTelegramLink(URL(string: "https://telegram.me/x")!)])
+        XCTAssertEqual(h.actions, [.openTelegramLink(try XCTUnwrap(URL(string: "https://telegram.me/x")))])
         XCTAssertTrue(h.logs.contains("w=null"), "\(h.logs)")
     }
 
     // MARK: haptics
 
-    func testSevenImpactsInOneTaskGiveFiveAndOneLimit() {
-        let h = Harness("<script>for(var i=0;i<7;i++)TelegramWidget.HapticFeedback.impactOccurred('medium');</script>")
+    func testSevenImpactsInOneTaskGiveFiveAndOneLimit() throws {
+        let h = try Harness("<script>for(var i=0;i<7;i++)TelegramWidget.HapticFeedback.impactOccurred('medium');</script>")
         h.pump { h.actions.count >= 5 }
         h.settle()
         XCTAssertEqual(h.actions, Array(repeating: .haptic(.impact("medium")), count: 5), "no tap needed")
         XCTAssertEqual(h.count("haptic-limit"), 1)
     }
 
-    func testHapticKindsAndAHiddenWidget() {
-        let h = Harness("<button id='b'>x</button><script>TelegramWidget.HapticFeedback.notificationOccurred('success').selectionChanged();document.getElementById('b').onclick=function(){TelegramWidget.HapticFeedback.impactOccurred('soft');};</script>")
+    func testHapticKindsAndAHiddenWidget() throws {
+        let h = try Harness("<button id='b'>x</button><script>TelegramWidget.HapticFeedback.notificationOccurred('success').selectionChanged();document.getElementById('b').onclick=function(){TelegramWidget.HapticFeedback.impactOccurred('soft');};</script>")
         h.pump { h.actions.count >= 2 }
         XCTAssertEqual(h.actions, [.haptic(.notification("success")), .haptic(.selection)])
         h.host.setVisible(false)
         h.settle(0.1)
-        h.click(5)
+        try h.click(5)
         h.settle()
         XCTAssertEqual(h.actions.count, 2, "a hidden widget plays nothing")
         XCTAssertEqual(h.count("haptic-limit"), 1)
@@ -59,8 +59,8 @@ final class SdkTests: QuickJSTestCase {
     /// v0.2.2: haptics need a touch. A timer's flood opens one series: at most 16 play in its first second (the burst
     /// and the refill), none in the next; a click alone is no touch (presses come from the renderer, never the
     /// widget's events), while a click inside the renderer's press (its claim at pointerdown and its release) plays.
-    func testHapticsNeedATouch() {
-        let flood = Harness("<script>setInterval(function(){TelegramWidget.HapticFeedback.impactOccurred('light');},10);</script>")
+    func testHapticsNeedATouch() throws {
+        let flood = try Harness("<script>setInterval(function(){TelegramWidget.HapticFeedback.impactOccurred('light');},10);</script>")
         flood.settle(1.3)
         let first = flood.actions.count
         XCTAssertGreaterThanOrEqual(first, 5, "the series' burst plays")
@@ -69,16 +69,16 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertEqual(flood.actions.count, first, "none after the series' first second")
         XCTAssertEqual(flood.host.diagnostics.diags["haptic-limit"]?.details.first, "haptics over 5 per burst or 10 per second, or outside a touch after a 1 s series, are dropped")
 
-        let tap = Harness("<button id='b'>x</button><script>TelegramWidget.HapticFeedback.impactOccurred('light');" +
+        let tap = try Harness("<button id='b'>x</button><script>TelegramWidget.HapticFeedback.impactOccurred('light');" +
             "setTimeout(function(){TelegramWidget.HapticFeedback.impactOccurred('medium');console.log('late');},1200);" +
             "document.getElementById('b').onclick=function(){TelegramWidget.HapticFeedback.impactOccurred('heavy');console.log('clicked');};</script>")
         tap.pump(3) { tap.logs.contains("late") }
-        tap.click(5)
+        try tap.click(5)
         tap.pump { tap.logs.contains("clicked") }
         tap.settle(0.1)
         XCTAssertEqual(tap.actions, [.haptic(.impact("light"))], "the timer's call after the series and a bare click are dropped")
         tap.renderer.onMessage?("{\"type\":\"gesture\",\"wants\":false,\"x\":false,\"y\":false}")
-        tap.click(5)
+        try tap.click(5)
         tap.renderer.onMessage?("{\"type\":\"release\"}")
         tap.pump { tap.actions.count >= 2 }
         tap.settle(0.1)
@@ -87,15 +87,15 @@ final class SdkTests: QuickJSTestCase {
 
     // MARK: storage
 
-    func testPreloadIsReadableFromTheFirstLineAndEachTaskCommits() {
+    func testPreloadIsReadableFromTheFirstLineAndEachTaskCommits() throws {
         var options = WidgetHost.Options()
         options.storage = WidgetStorage(local: ["count": "41"], session: ["s": "kept"])
-        let h = Harness("<button id='b'>b</button><script>console.log('seen='+localStorage.getItem('count')+'/'+sessionStorage.getItem('s')+'/'+localStorage.length);localStorage.setItem('count',String(Number(localStorage.getItem('count'))+1));localStorage.extra=7;document.getElementById('b').onclick=function(){sessionStorage.setItem('s','tapped');localStorage.setItem('count',localStorage.count);localStorage.setItem('w','ж'.repeat(2041));};</script>", options: options)
+        let h = try Harness("<button id='b'>b</button><script>console.log('seen='+localStorage.getItem('count')+'/'+sessionStorage.getItem('s')+'/'+localStorage.length);localStorage.setItem('count',String(Number(localStorage.getItem('count'))+1));localStorage.extra=7;document.getElementById('b').onclick=function(){sessionStorage.setItem('s','tapped');localStorage.setItem('count',localStorage.count);localStorage.setItem('w','ж'.repeat(2041));};</script>", options: options)
         h.pump { !h.commits.isEmpty }
         XCTAssertTrue(h.logs.contains("seen=41/kept/1"), "\(h.logs)")
         XCTAssertEqual(h.commits.map(\.area), [.local])
         XCTAssertEqual(h.commits.first?.values, ["count": "42", "extra": "7"])
-        h.click(5)
+        try h.click(5)
         h.pump { h.commits.count >= 3 }
         h.settle(0.1)
         XCTAssertEqual(h.commits.map(\.area), [.local, .local, .session], "one commit per task, local first; an unchanged value is no change")
@@ -104,17 +104,17 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertEqual(h.count("storage-rejected"), 0)
     }
 
-    func testPreloadOverTheQuotaIsDroppedWhole() {
+    func testPreloadOverTheQuotaIsDroppedWhole() throws {
         var options = WidgetHost.Options()
         options.storage = WidgetStorage(local: ["a": String(repeating: "x", count: 20000)], session: ["b": "1"])
-        let h = Harness("<script>console.log('n='+(localStorage.length+sessionStorage.length));</script>", options: options)
+        let h = try Harness("<script>console.log('n='+(localStorage.length+sessionStorage.length));</script>", options: options)
         h.settle(0.1)
         XCTAssertEqual(h.count("storage-rejected"), 1)
         XCTAssertTrue(h.logs.contains("n=0"), "\(h.logs)")
     }
 
-    func testSetItemPastTheQuotaThrowsAndCommitsNothing() {
-        let h = Harness("<script>var out=[];localStorage.setItem('k','x'.repeat(4095));try{localStorage.setItem('k2','y');}catch(e){out.push(e.name);}console.log('out='+out.join());</script>")
+    func testSetItemPastTheQuotaThrowsAndCommitsNothing() throws {
+        let h = try Harness("<script>var out=[];localStorage.setItem('k','x'.repeat(4095));try{localStorage.setItem('k2','y');}catch(e){out.push(e.name);}console.log('out='+out.join());</script>")
         h.pump { !h.commits.isEmpty }
         XCTAssertTrue(h.logs.contains("out=QuotaExceededError"), "\(h.logs)")
         XCTAssertEqual(h.commits.count, 1)
@@ -125,10 +125,10 @@ final class SdkTests: QuickJSTestCase {
 
     /// `setResizeAnchor` is state next to the height, not an action: no tap, any visibility, nothing in `actions` or
     /// `bridge`, only the latest value kept (sdk.test.ts "SDK v1: setResizeAnchor").
-    func testSetResizeAnchorIsStateNotAnAction() {
+    func testSetResizeAnchorIsStateNotAnAction() throws {
         var options = WidgetHost.Options()
         options.visible = false
-        let h = Harness("<button id='b'>b</button><script>var errs=[];['left','Bottom',' top','',null,1].forEach(function(v){try{TelegramWidget.setResizeAnchor(v);}catch(e){errs.push(e.name);}});" +
+        let h = try Harness("<button id='b'>b</button><script>var errs=[];['left','Bottom',' top','',null,1].forEach(function(v){try{TelegramWidget.setResizeAnchor(v);}catch(e){errs.push(e.name);}});" +
             "console.log('errs='+errs.join());TelegramWidget.setResizeAnchor('top');for(var i=0;i<1000;i++)TelegramWidget.setResizeAnchor('bottom');document.body.appendChild(document.createElement('p')).textContent='grown';" +
             "document.getElementById('b').onclick=function(){TelegramWidget.setResizeAnchor('top');console.log('tapped');};</script>", options: options)
         h.pump { h.host.diagnostics.resizeAnchor == .bottom }
@@ -140,12 +140,12 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertEqual(h.count("bridge-rejected"), 0)
         XCTAssertEqual(h.count("activation-blocked"), 0)
         h.host.setVisible(true)
-        h.click(5)
+        try h.click(5)
         h.pump { h.logs.contains("tapped") && h.host.diagnostics.resizeAnchor == .top }
         XCTAssertEqual(h.host.diagnostics.resizeAnchor, .top)
         XCTAssertEqual(h.actions, [])
 
-        let plain = Harness("<p>never anchored</p>")
+        let plain = try Harness("<p>never anchored</p>")
         plain.settle(0.1)
         XCTAssertEqual(plain.host.diagnostics.resizeAnchor, .top)
     }
@@ -199,11 +199,11 @@ final class SdkTests: QuickJSTestCase {
     private nonisolated(unsafe) static let liveCopy = WidgetContext(isCopy: true, canQuery: true, chatType: .supergroup, viewer: WidgetViewer(id: 42))
     private nonisolated(unsafe) static let plainCopy = WidgetContext(isCopy: true, chatType: .supergroup, viewer: WidgetViewer(id: 42))
 
-    private func harness(_ html: String, _ context: WidgetContext, data: WidgetData = WidgetData()) -> Harness {
+    private func harness(_ html: String, _ context: WidgetContext, data: WidgetData = WidgetData()) throws -> Harness {
         var options = WidgetHost.Options()
         options.context = context
         options.data = data
-        return Harness(html, options: options)
+        return try Harness(html, options: options)
     }
 
     private func context(_ h: Harness) -> String? {
@@ -214,35 +214,35 @@ final class SdkTests: QuickJSTestCase {
     /// sdk.test.ts: chatData, publicData, chatType and viewer come from the client, checked; a copy never has chatData or
     /// chatType, and only a widget that may request knows its viewer (an original sent without allow_queries does not);
     /// a NUL or more than 1024 bytes is no data.
-    func testDataAndContextAtBoot() {
+    func testDataAndContextAtBoot() throws {
         var context = Self.privateChat
         context.viewer = WidgetViewer(id: 123456789012)
-        let original = harness("<script>" + Self.show + "console.log('more='+Object.isFrozen(TelegramWidget.viewer)+','+(TelegramWidget.viewer===TelegramWidget.viewer)+','+typeof TelegramWidget.request+','+typeof TelegramWidget.copyText);</script>",
+        let original = try harness("<script>" + Self.show + "console.log('more='+Object.isFrozen(TelegramWidget.viewer)+','+(TelegramWidget.viewer===TelegramWidget.viewer)+','+typeof TelegramWidget.request+','+typeof TelegramWidget.copyText);</script>",
                                context, data: WidgetData(chatData: "{\"turn\":1}", publicData: "score 3:1"))
         XCTAssertEqual(self.context(original), #"ctx=["{\"turn\":1}","score 3:1",false,"private",{"id":123456789012}]"#)
         XCTAssertTrue(original.logs.contains("more=true,true,function,function"), "\(original.logs)")
         XCTAssertEqual(original.count("data-rejected"), 0)
 
         let data = WidgetData(chatData: "secret", publicData: "score 3:1")
-        let live = harness("<script>" + Self.show + "</script>", Self.liveCopy, data: data)
+        let live = try harness("<script>" + Self.show + "</script>", Self.liveCopy, data: data)
         XCTAssertEqual(self.context(live), #"ctx=[null,"score 3:1",true,null,{"id":42}]"#, "a live copy: no chatData or chatType (supergroup passed), but who looks")
-        let copy = harness("<script>" + Self.show + "</script>", Self.plainCopy, data: data)
+        let copy = try harness("<script>" + Self.show + "</script>", Self.plainCopy, data: data)
         XCTAssertEqual(self.context(copy), #"ctx=[null,"score 3:1",true,null,null]"#, "a copy that cannot request knows only publicData")
-        let quiet = harness("<script>" + Self.show + "</script>", WidgetContext(chatType: .private, viewer: WidgetViewer(id: 42)), data: WidgetData(chatData: "mine", publicData: "p"))
+        let quiet = try harness("<script>" + Self.show + "</script>", WidgetContext(chatType: .private, viewer: WidgetViewer(id: 42)), data: WidgetData(chatData: "mine", publicData: "p"))
         XCTAssertEqual(self.context(quiet), #"ctx=["mine","p",false,"private",null]"#, "an original sent without allow_queries knows no viewer")
 
-        let none = harness("<script>" + Self.show + "</script>", WidgetContext(viewer: WidgetViewer(id: 0)), data: WidgetData(chatData: "", publicData: String(repeating: "x", count: 1025)))
+        let none = try harness("<script>" + Self.show + "</script>", WidgetContext(viewer: WidgetViewer(id: 0)), data: WidgetData(chatData: "", publicData: String(repeating: "x", count: 1025)))
         XCTAssertEqual(self.context(none), "ctx=[null,null,false,null,null]")
         XCTAssertEqual(none.host.diagnostics.diags["data-rejected"]?.details, ["publicData: not text of at most 1024 bytes (UTF-8, no NUL); the widget sees null"])
 
-        let nul = harness("<script>" + Self.show + "</script>", WidgetContext(), data: WidgetData(chatData: "a\u{0}b", publicData: "tab\tok"))
+        let nul = try harness("<script>" + Self.show + "</script>", WidgetContext(), data: WidgetData(chatData: "a\u{0}b", publicData: "tab\tok"))
         XCTAssertEqual(self.context(nul), #"ctx=[null,"tab\tok",false,null,null]"#, "a NUL is no text, a tab is")
         XCTAssertEqual(nul.host.diagnostics.diags["data-rejected"]?.details, ["chatData: not text of at most 1024 bytes (UTF-8, no NUL); the widget sees null"])
     }
 
     /// The viewer is Mini Apps' `WebAppUser`, given only with `canQuery`: every field kept and frozen; a field that
     /// breaks its rule left out with a `data-rejected`; none without `canQuery`, names or not (sdk.test.ts).
-    func testViewerIsAWebAppUser() {
+    func testViewerIsAWebAppUser() throws {
         let html = "<script>console.log('viewer='+JSON.stringify(TelegramWidget.viewer)+'|'+Object.isFrozen(TelegramWidget.viewer));</script>"
         func viewer(_ h: Harness) -> String? {
             h.pump { h.logs.contains { $0.hasPrefix("viewer=") } }
@@ -250,28 +250,28 @@ final class SdkTests: QuickJSTestCase {
         }
         var context = Self.privateChat
         context.viewer = WidgetViewer(id: 42, firstName: "Ann", lastName: "Lee", username: "ann_lee", isPremium: true)
-        let full = harness(html, context)
+        let full = try harness(html, context)
         XCTAssertEqual(viewer(full), #"viewer={"id":42,"first_name":"Ann","last_name":"Lee","username":"ann_lee","is_premium":true}|true"#)
         XCTAssertNil(full.host.diagnostics.diags["data-rejected"])
 
         context = Self.group
         context.viewer = WidgetViewer(id: 42, firstName: "Ann", username: "a-b", isPremium: false)
-        let partial = harness(html, context)
+        let partial = try harness(html, context)
         XCTAssertEqual(viewer(partial), #"viewer={"id":42,"first_name":"Ann"}|true"#)
         XCTAssertEqual(partial.host.diagnostics.diags["data-rejected"]?.details, ["viewer.username: not 5–32 characters of A–Z, a–z, 0–9 and _; the widget does not see it"])
 
-        let quiet = harness(html, WidgetContext(chatType: .private, viewer: WidgetViewer(id: 42, firstName: "Ann", lastName: "Lee")))
+        let quiet = try harness(html, WidgetContext(chatType: .private, viewer: WidgetViewer(id: 42, firstName: "Ann", lastName: "Lee")))
         XCTAssertEqual(viewer(quiet), "viewer=null|true", "an original without canQuery knows no viewer")
         XCTAssertNil(quiet.host.diagnostics.diags["data-rejected"])
     }
 
     /// `setData` is the full state of both strings: `chatDataChanged`, then `publicDataChanged`, for each field that
     /// changed, nothing for equal data, a field over the limit null; a copy keeps no `chatData`, its `publicData` changes.
-    func testSetDataFiresOneEventPerChangedField() {
+    func testSetDataFiresOneEventPerChangedField() throws {
         let html = "<script>var log=[];function out(s){log.push(s);console.log('data='+log.join(' '));}" +
             "TelegramWidget.onEvent('chatDataChanged',function(){out('chat:'+TelegramWidget.chatData+':'+(this===TelegramWidget));});" +
             "TelegramWidget.onEvent('publicDataChanged',function(){out('public:'+TelegramWidget.publicData);});</script>"
-        let h = harness(html, Self.group, data: WidgetData(chatData: "a", publicData: "p"))
+        let h = try harness(html, Self.group, data: WidgetData(chatData: "a", publicData: "p"))
         h.host.setData(WidgetData(chatData: "a", publicData: "p"))
         h.host.setData(WidgetData(chatData: "b", publicData: "p"))
         h.host.setData(WidgetData(publicData: "q"))
@@ -282,7 +282,7 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertEqual(h.logs.last { $0.hasPrefix("data=") }, "data=chat:b:true chat:null:true public:q chat:c:true public:r", "equal data fires nothing; chat first")
         XCTAssertEqual(h.count("data-rejected"), 1)
 
-        let copy = harness(html, Self.plainCopy, data: WidgetData(publicData: "p"))
+        let copy = try harness(html, Self.plainCopy, data: WidgetData(publicData: "p"))
         copy.host.setData(WidgetData(chatData: "c", publicData: "p2"))
         copy.pump { copy.logs.contains { $0.hasPrefix("data=") } }
         copy.settle()
@@ -327,33 +327,33 @@ final class SdkTests: QuickJSTestCase {
 
     /// An original in a group (`canQuery` only) asks on a tap: one request, the answer resolves with `{ result }`, a
     /// second call in the tap is BUSY; after the answer the next tap asks again.
-    func testTapSendsOneRequestAndTheAnswerResolvesWithItsResult() {
-        let h = harness(Self.requester, Self.group, data: WidgetData(chatData: "v1"))
+    func testTapSendsOneRequestAndTheAnswerResolvesWithItsResult() throws {
+        let h = try harness(Self.requester, Self.group, data: WidgetData(chatData: "v1"))
         var asked: [WidgetRequest] = []
         h.host.onRequest = { request, respond in
             asked.append(request)
             respond(.success(WidgetRequestAnswer(result: "thanks")))
         }
-        h.click(Self.button)
+        try h.click(Self.button)
         XCTAssertEqual(tapLog(h, entries: 2), #"err:tap2:WidgetRequestError:BUSY ok:tap:{"result":"thanks"}:true:v1"#)
         XCTAssertEqual(asked, [WidgetRequest(data: "tap")])
         XCTAssertEqual(h.host.diagnostics.diags["request-blocked"]?.details, ["request refused (busy): a request is already in flight"], "BUSY comes from the glue's gate")
         XCTAssertEqual(h.actions, [], "a request is no action")
         XCTAssertTrue(h.host.diagnostics.bridge.isEmpty)
 
-        h.click(Self.button)
+        try h.click(Self.button)
         XCTAssertEqual(tapLog(h, entries: 4).split(separator: " ").suffix(2).joined(separator: " "), #"err:tap2:WidgetRequestError:BUSY ok:tap:{"result":"thanks"}:true:v1"#)
         XCTAssertEqual(asked.count, 2, "after the answer the next tap asks again")
     }
 
     /// sdk.test.ts "a request takes the tap: an openLink or copyText after it in the same tap is blocked".
-    func testARequestTakesTheTap() {
-        let h = harness("<button id='b'>x</button><script>document.getElementById('b').onclick=function(){TelegramWidget.request('r');TelegramWidget.copyText('c');TelegramWidget.openLink('https://example.com/');};</script>", Self.group)
+    func testARequestTakesTheTap() throws {
+        let h = try harness("<button id='b'>x</button><script>document.getElementById('b').onclick=function(){TelegramWidget.request('r');TelegramWidget.copyText('c');TelegramWidget.openLink('https://example.com/');};</script>", Self.group)
         var asked = 0
         var copied: [String] = []
         h.host.onRequest = { _, respond in asked += 1; respond(.success(WidgetRequestAnswer())) }
         h.host.onCopyText = { copied.append($0) }
-        h.click(Self.button)
+        try h.click(Self.button)
         h.pump { asked == 1 && h.blocked == 2 }
         h.settle()
         XCTAssertEqual(asked, 1)
@@ -386,26 +386,26 @@ final class SdkTests: QuickJSTestCase {
 
     /// No tap: refused without `backgroundQuery` (a group); with it (the private chat with the bot) one per 5 s
     /// (sdk.test.ts "without a tap …" and "background requests …"); off screen it waits (the tests below).
-    func testRequestsWithoutATap() {
+    func testRequestsWithoutATap() throws {
         // The pointer moving is no press: the request comes from a timer that it starts.
         let html = "<p>x</p><script>var log=[];function out(s){log.push(s);console.log('log='+log.join(' '));}" +
             "function ask(){TelegramWidget.request('bg').then(function(){out('ok');},function(e){out(e.code+':'+/tap/.test(e.message));});}" +
             "document.addEventListener('pointermove',function(){setTimeout(ask,0);});</script>"
-        let inGroup = harness(html, Self.group)
+        let inGroup = try harness(html, Self.group)
         var asked: [WidgetRequest] = []
         inGroup.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer())) }
-        inGroup.event(["type": "pointermove", "targetId": 4])
+        try inGroup.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(inGroup, entries: 1), "NOT_ALLOWED:true")
         XCTAssertEqual(asked, [], "onRequest is not called")
         XCTAssertEqual(inGroup.host.diagnostics.diags["request-blocked"]?.details,
                        ["request refused (no-activation): it needs a tap on the visible widget, one request per tap; this message allows no background requests (no background_query)"])
 
-        let h = harness(html, Self.privateChat)
+        let h = try harness(html, Self.privateChat)
         h.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer())) }
-        h.event(["type": "pointermove", "targetId": 4])
+        try h.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(h, entries: 1), "ok")
         XCTAssertEqual(asked, [WidgetRequest(data: "bg")])
-        h.event(["type": "pointermove", "targetId": 4])
+        try h.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(h, entries: 2), "ok RATE_LIMITED:false", "a second background request within 5 s")
         XCTAssertEqual(asked.count, 1)
         XCTAssertEqual(h.host.diagnostics.diags["request-blocked"]?.details.map { $0.components(separatedBy: ":").first ?? "" }, ["request refused (rate-limited)"])
@@ -415,11 +415,11 @@ final class SdkTests: QuickJSTestCase {
     /// in the glue (no answer, nothing refused) and goes to the client when the widget appears, as that appearance's;
     /// one on `activated` meanwhile is BUSY, the first being in flight (sdk.test.ts "… a request at boot off screen …").
     @MainActor
-    func testBackgroundRequestAtBootOffScreenGoesOutWhenTheWidgetAppears() {
+    func testBackgroundRequestAtBootOffScreenGoesOutWhenTheWidgetAppears() throws {
         var options = WidgetHost.Options()
         options.context = Self.privateChat
         options.visible = false
-        let h = Harness(Self.offScreenAsker, options: options)
+        let h = try Harness(Self.offScreenAsker, options: options)
         var asked: [WidgetRequest] = []
         h.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer(result: "r"))) }
         h.pump { h.logs.contains("active=false") }
@@ -438,11 +438,11 @@ final class SdkTests: QuickJSTestCase {
 
     /// A held request never reaches the client once the host is destroyed, even if it is shown afterwards.
     @MainActor
-    func testHeldRequestIsDroppedWhenTheHostIsDestroyed() {
+    func testHeldRequestIsDroppedWhenTheHostIsDestroyed() throws {
         var options = WidgetHost.Options()
         options.context = Self.privateChat
         options.visible = false
-        let h = Harness(Self.offScreenAsker, options: options)
+        let h = try Harness(Self.offScreenAsker, options: options)
         var asked: [WidgetRequest] = []
         h.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer())) }
         h.pump { h.logs.contains("active=false") }
@@ -462,13 +462,13 @@ final class SdkTests: QuickJSTestCase {
     /// A background request, the widget hidden and shown again, a background request at once: delivered (one when the
     /// widget appears on screen), another at once: RATE_LIMITED (then one per 5 s).
     @MainActor
-    func testBackgroundRequestWhenTheWidgetAppears() {
+    func testBackgroundRequestWhenTheWidgetAppears() throws {
         let html = "<p>x</p><script>var log=[];function out(s){log.push(s);console.log('log='+log.join(' '));}" +
             "document.addEventListener('pointermove',function(){TelegramWidget.request('bg').then(function(){out('ok');},function(e){out(e.code);});});</script>"
-        let h = harness(html, Self.privateChat)
+        let h = try harness(html, Self.privateChat)
         var asked: [WidgetRequest] = []
         h.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer())) }
-        h.event(["type": "pointermove", "targetId": 4])
+        try h.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(h, entries: 1), "ok")
         h.host.setVisible(false)
         h.settle(0.1)
@@ -477,9 +477,9 @@ final class SdkTests: QuickJSTestCase {
         window.attach(h.host.view)
         h.host.setVisible(true)
         h.settle(0.1)
-        h.event(["type": "pointermove", "targetId": 4])
+        try h.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(h, entries: 2), "ok ok", "the widget appeared on screen: at once")
-        h.event(["type": "pointermove", "targetId": 4])
+        try h.event(["type": "pointermove", "targetId": 4])
         XCTAssertEqual(log(h, entries: 3), "ok ok RATE_LIMITED")
         XCTAssertEqual(asked, [WidgetRequest(data: "bg"), WidgetRequest(data: "bg")], "onRequest gets only the data")
     }
@@ -487,15 +487,15 @@ final class SdkTests: QuickJSTestCase {
     /// The server's flags decide who may ask: a live copy (`isCopy`, `canQuery`) asks on a tap, sees who looks but not
     /// where it is, has no chatData; a plain copy (`isCopy` only) and a message without flags never ask (the shim refuses; a
     /// tampered shim meets the glue's `disabled`); a client without `onRequest` at delivery refuses (`unsupported`).
-    func testWhoMayRequest() {
+    func testWhoMayRequest() throws {
         var asked: [WidgetRequest] = []
         let answerX: (WidgetRequest, @escaping (Result<WidgetRequestAnswer, WidgetRequestFailure>) -> Void) -> Void = { request, respond in
             asked.append(request)
             respond(.success(WidgetRequestAnswer(result: "x")))
         }
-        let live = harness(Self.requester + "<script>" + Self.show + "</script>", Self.liveCopy, data: WidgetData(chatData: "secret", publicData: "p"))
+        let live = try harness(Self.requester + "<script>" + Self.show + "</script>", Self.liveCopy, data: WidgetData(chatData: "secret", publicData: "p"))
         live.host.onRequest = answerX
-        live.click(Self.button)
+        try live.click(Self.button)
         XCTAssertEqual(tapLog(live, entries: 2), #"err:tap2:WidgetRequestError:BUSY ok:tap:{"result":"x"}:true:null"#)
         XCTAssertEqual(asked, [WidgetRequest(data: "tap")])
         XCTAssertEqual(context(live), #"ctx=[null,"p",true,null,{"id":42}]"#, "no copy tells where it was forwarded")
@@ -503,9 +503,9 @@ final class SdkTests: QuickJSTestCase {
         var noRequests = Self.plainCopy
         noRequests.backgroundQuery = true
         for (name, context) in [("plain copy", noRequests), ("no flags", WidgetContext())] {
-            let h = harness(Self.requester.replacingOccurrences(of: "e.code);", with: "e.code+'|'+e.message);"), context)
+            let h = try harness(Self.requester.replacingOccurrences(of: "e.code);", with: "e.code+'|'+e.message);"), context)
             h.host.onRequest = answerX
-            h.click(Self.button)
+            try h.click(Self.button)
             h.pump { h.logs.contains { $0.contains("err:tap2:") } }
             let line = h.logs.last { $0.hasPrefix("log=") } ?? ""
             XCTAssertTrue(line.hasPrefix("log=err:tap:WidgetRequestError:NOT_ALLOWED|request: requests are off for this message"), "\(name): \(line)")
@@ -516,17 +516,17 @@ final class SdkTests: QuickJSTestCase {
 
         // A shim that sends the request anyway: the glue's gate refuses without canQuery too.
         SandboxEngine.hidesHostFunctions = false
-        let tampered = harness("<button id='b'>x</button><script>document.getElementById('b').onclick=function(){__host('bridge',JSON.stringify(['request',[1,'x']]));};</script>", noRequests)
+        let tampered = try harness("<button id='b'>x</button><script>document.getElementById('b').onclick=function(){__host('bridge',JSON.stringify(['request',[1,'x']]));};</script>", noRequests)
         SandboxEngine.hidesHostFunctions = true
         tampered.host.onRequest = answerX
-        tampered.click(Self.button)
+        try tampered.click(Self.button)
         tampered.pump { tampered.count("request-blocked") > 0 }
         XCTAssertEqual(tampered.host.diagnostics.diags["request-blocked"]?.details,
                        ["request refused (disabled): the server allows no requests for this message (no can_query: a widget sent without allow_queries, or a forwarded copy of one sent without fwd_allow_queries)"])
         XCTAssertEqual(asked.count, 1)
 
-        let unsupported = harness(Self.requester.replacingOccurrences(of: "e.code);", with: "e.code+'|'+e.message);"), Self.group)
-        unsupported.click(Self.button)
+        let unsupported = try harness(Self.requester.replacingOccurrences(of: "e.code);", with: "e.code+'|'+e.message);"), Self.group)
+        try unsupported.click(Self.button)
         unsupported.pump { unsupported.logs.contains { $0.contains("err:tap:") && $0.contains("err:tap2:") } }
         let line = unsupported.logs.last { $0.hasPrefix("log=") } ?? ""
         XCTAssertTrue(line.contains("err:tap2:WidgetRequestError:BUSY|request: a request is already in flight; wait for its answer"), line)
@@ -536,8 +536,8 @@ final class SdkTests: QuickJSTestCase {
 
     /// A failure becomes its code; a result over 1024 bytes or with a NUL is INVALID_ANSWER (`answer-rejected`); the
     /// completion works from any thread, the first call wins, and a call after `destroy()` reaches nothing.
-    func testFailuresInvalidAnswersAndTheCompletion() {
-        let h = harness(Self.requester, Self.group)
+    func testFailuresInvalidAnswersAndTheCompletion() throws {
+        let h = try harness(Self.requester, Self.group)
         var outcomes: [Result<WidgetRequestAnswer, WidgetRequestFailure>] = [
             .failure(.timeout), .failure(.rateLimited), .failure(.failed),
             .success(WidgetRequestAnswer(result: String(repeating: "x", count: 1025))), .success(WidgetRequestAnswer(result: "a\u{0}b")),
@@ -545,7 +545,7 @@ final class SdkTests: QuickJSTestCase {
         h.host.onRequest = { _, respond in respond(outcomes.removeFirst()) }
         var expected: [String] = []
         for code in ["TIMEOUT", "RATE_LIMITED", "FAILED", "INVALID_ANSWER", "INVALID_ANSWER"] {
-            h.click(Self.button)
+            try h.click(Self.button)
             expected += ["err:tap2:WidgetRequestError:BUSY", "err:tap:WidgetRequestError:\(code)"]
             XCTAssertEqual(tapLog(h, entries: expected.count), expected.joined(separator: " "))
         }
@@ -562,7 +562,7 @@ final class SdkTests: QuickJSTestCase {
                 respond(.failure(.failed))
             }
         }
-        h.click(Self.button)
+        try h.click(Self.button)
         expected += ["err:tap2:WidgetRequestError:BUSY", #"ok:tap:{"result":"first"}:true:null"#]
         XCTAssertEqual(tapLog(h, entries: expected.count), expected.joined(separator: " "))
         h.settle()
@@ -570,7 +570,7 @@ final class SdkTests: QuickJSTestCase {
 
         // A completion kept past destroy() reaches nothing.
         h.host.onRequest = { _, respond in stored = respond }
-        h.click(Self.button)
+        try h.click(Self.button)
         h.pump { (h.logs.last { $0.hasPrefix("log=") }?.split(separator: " ").count ?? 0) > expected.count }
         let logs = h.logs.count
         h.host.destroy()
@@ -582,7 +582,7 @@ final class SdkTests: QuickJSTestCase {
     /// A preview (an inline result not sent yet): its data, no flags, chat type or viewer, empty storage despite a
     /// preload; no input (a tap and a gesture claim reach nothing); `ready` and `setResizeAnchor` work, everything else
     /// is `preview-blocked` and reaches no client callback; storage is never committed; timers run.
-    func testAPreviewTakesNoInputAndNoActions() {
+    func testAPreviewTakesNoInputAndNoActions() throws {
         var options = WidgetHost.Options()
         options.context = WidgetContext(canQuery: true, backgroundQuery: true, chatType: .private, viewer: WidgetViewer(id: 42), preview: true)
         options.data = WidgetData(chatData: "c", publicData: "p")
@@ -593,13 +593,13 @@ final class SdkTests: QuickJSTestCase {
             "TelegramWidget.openLink('https://example.com/');TelegramWidget.copyText('c');TelegramWidget.HapticFeedback.impactOccurred('medium');" +
             "setTimeout(function(){console.log('timer');},10);" +
             "document.getElementById('b').onclick=function(){console.log('tapped');TelegramWidget.openLink('https://example.com/tap');};</script>"
-        let h = Harness(html, options: options)
+        let h = try Harness(html, options: options)
         var asked = 0
         var copied: [String] = []
         h.host.onRequest = { _, respond in asked += 1; respond(.success(WidgetRequestAnswer())) }
         h.host.onCopyText = { copied.append($0) }
         h.pump { h.logs.contains("timer") && h.logs.contains { $0.hasPrefix("req=") } }
-        h.click(Self.button)
+        try h.click(Self.button)
         h.renderer.onMessage?("{\"type\":\"gesture\",\"wants\":true,\"x\":true,\"y\":false,\"hold\":true}")
         h.settle()
 
@@ -621,7 +621,7 @@ final class SdkTests: QuickJSTestCase {
 
         // A shim that sends the request anyway: the glue blocks it too, and the client never sees it.
         SandboxEngine.hidesHostFunctions = false
-        let tampered = Harness("<script>__host('bridge',JSON.stringify(['request',[1,'x']]));</script>", options: options)
+        let tampered = try Harness("<script>__host('bridge',JSON.stringify(['request',[1,'x']]));</script>", options: options)
         SandboxEngine.hidesHostFunctions = true
         tampered.host.onRequest = { _, respond in asked += 1; respond(.success(WidgetRequestAnswer())) }
         tampered.pump { tampered.count("preview-blocked") > 0 }
@@ -653,7 +653,7 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertEqual(actions, [], "not an action")
         XCTAssertTrue(host.diagnostics.bridge.isEmpty)
 
-        let never = Harness("<p>x</p>")
+        let never = try Harness("<p>x</p>")
         var neverChanges: [Bool] = []
         never.host.onWatchPublicData = { neverChanges.append($0) }
         never.settle(0.1)
@@ -662,7 +662,7 @@ final class SdkTests: QuickJSTestCase {
 
         var options = WidgetHost.Options()
         options.context = WidgetContext(canQuery: true, preview: true)
-        let preview = Harness("<script>TelegramWidget.watchPublicData();console.log('asked');</script>", options: options)
+        let preview = try Harness("<script>TelegramWidget.watchPublicData();console.log('asked');</script>", options: options)
         preview.pump { preview.logs.contains("asked") && preview.count("preview-blocked") > 0 }
         preview.settle(0.1)
         XCTAssertFalse(preview.host.diagnostics.watchesPublicData)
@@ -670,12 +670,12 @@ final class SdkTests: QuickJSTestCase {
     }
 
     /// sdk.test.ts "copyText: one per tap, to the client as given; never without a tap".
-    func testCopyTextNeedsATap() {
-        let h = Harness("<button id='b'>c</button><script>setTimeout(function(){TelegramWidget.copyText('timer');},0);document.getElementById('b').onclick=function(){TelegramWidget.copyText('PROMO-2026 ✓');TelegramWidget.copyText('second');};</script>")
+    func testCopyTextNeedsATap() throws {
+        let h = try Harness("<button id='b'>c</button><script>setTimeout(function(){TelegramWidget.copyText('timer');},0);document.getElementById('b').onclick=function(){TelegramWidget.copyText('PROMO-2026 ✓');TelegramWidget.copyText('second');};</script>")
         var copied: [String] = []
         h.host.onCopyText = { copied.append($0) }
         h.pump { h.blocked >= 1 }
-        h.click(Self.button)
+        try h.click(Self.button)
         h.pump { !copied.isEmpty && h.blocked >= 2 }
         h.settle()
         XCTAssertEqual(copied, ["PROMO-2026 ✓"])
@@ -688,7 +688,7 @@ final class SdkTests: QuickJSTestCase {
 
     func testThemeParamsReachTheWidgetAndTheRenderer() throws {
         let theme = WidgetTheme(colorScheme: .dark, params: ["bg_color": "#ABCDEF", "text_color": "red", "made_up": "#123456"], button: WidgetButtonTokens(radius: "10px", pressedOpacity: 0.7), text: WidgetTextTokens(fontSize: 17, padding: "6px 10px"))
-        let h = Harness("<script>var p=TelegramWidget.themeParams;console.log('p='+TelegramWidget.colorScheme+','+p.bg_color+','+p.text_color+','+('made_up' in p));TelegramWidget.onEvent('themeChanged',function(){var q=TelegramWidget.themeParams;console.log('changed='+TelegramWidget.colorScheme+','+q.bg_color+','+q.link_color);});</script>", theme: theme)
+        let h = try Harness("<script>var p=TelegramWidget.themeParams;console.log('p='+TelegramWidget.colorScheme+','+p.bg_color+','+p.text_color+','+('made_up' in p));TelegramWidget.onEvent('themeChanged',function(){var q=TelegramWidget.themeParams;console.log('changed='+TelegramWidget.colorScheme+','+q.bg_color+','+q.link_color);});</script>", theme: theme)
         h.pump { h.logs.contains { $0.hasPrefix("p=") } }
         XCTAssertTrue(h.logs.contains("p=dark,#abcdef,#ffffff,false"), "\(h.logs)")
         let themes = h.renderer.messages.compactMap { Self.object($0) }.filter { $0["type"] as? String == "theme" }
@@ -710,23 +710,23 @@ final class SdkTests: QuickJSTestCase {
         XCTAssertNil(last["text"])
     }
 
-    func testLocale() {
+    func testLocale() throws {
         var options = WidgetHost.Options()
         options.locale = "ru"
-        let h = Harness("<script>console.log('l='+navigator.language+'|'+navigator.languages.join()+'|'+(1234.5).toLocaleString()+'|'+new Intl.NumberFormat('en-US').format(1234.5));</script>", options: options)
+        let h = try Harness("<script>console.log('l='+navigator.language+'|'+navigator.languages.join()+'|'+(1234.5).toLocaleString()+'|'+new Intl.NumberFormat('en-US').format(1234.5));</script>", options: options)
         h.pump { h.logs.contains { $0.hasPrefix("l=") } }
         let line = h.logs.first { $0.hasPrefix("l=") } ?? ""
         XCTAssertTrue(line.hasPrefix("l=ru|ru|1"), line)
         XCTAssertTrue(line.hasSuffix(",5|1,234.5"), line)
         options.locale = "ru_RU"
-        let malformed = Harness("<script>console.log('l='+navigator.language);</script>", options: options)
+        let malformed = try Harness("<script>console.log('l='+navigator.language);</script>", options: options)
         malformed.pump { malformed.logs.contains { $0.hasPrefix("l=") } }
         XCTAssertTrue(malformed.logs.contains("l=en-US"), "\(malformed.logs)")
     }
 
     /// Vertical drags are the chat's (v0.1.3): the claim the client gets has `y` false whatever the renderer sends.
-    func testGestureClaimsReachTheClient() {
-        let h = Harness("<p>x</p>")
+    func testGestureClaimsReachTheClient() throws {
+        let h = try Harness("<p>x</p>")
         h.renderer.onMessage?("{\"type\":\"gesture\",\"wants\":true,\"x\":false,\"y\":true}")
         h.renderer.onMessage?("{\"type\":\"gesture\",\"wants\":true,\"x\":true,\"y\":true}")
         h.renderer.onMessage?("{\"type\":\"gesture\",\"wants\":1,\"x\":1,\"y\":\"yes\"}")
@@ -790,9 +790,9 @@ final class SdkTests: QuickJSTestCase {
     // MARK: the API before v1
 
     @available(*, deprecated)
-    func testStringThemeAndOnBridgeStillWork() {
+    func testStringThemeAndOnBridgeStillWork() throws {
         let renderer = RecordingRenderer()
-        let host = try! WidgetHost(html: "<script>console.log('scheme='+TelegramWidget.colorScheme);TelegramWidget.onTheme(function(t){console.log('onTheme='+t);});TelegramWidget.ready();</script>", theme: "dark", width: 300, rendererFactory: { _, _, _ in renderer })
+        let host = try WidgetHost(html: "<script>console.log('scheme='+TelegramWidget.colorScheme);TelegramWidget.onTheme(function(t){console.log('onTheme='+t);});TelegramWidget.ready();</script>", theme: "dark", width: 300, rendererFactory: { _, _, _ in renderer })
         defer { host.destroy() }
         var raw: [(String, String)] = []
         var actions: [WidgetAction] = []
@@ -848,7 +848,7 @@ final class SdkTests: QuickJSTestCase {
     func testContentSafeAreaReachesTheRendererAndTheWidget() throws {
         var options = WidgetHost.Options()
         options.contentSafeArea = WidgetContentSafeArea(top: 99, bottom: 24, cornerRight: 72)
-        let h = Harness("<script>var first=TelegramWidget.contentSafeAreaInset;console.log('first='+JSON.stringify(first));TelegramWidget.onEvent('contentSafeAreaChanged',function(){var a=TelegramWidget.contentSafeAreaInset;console.log('changed='+[a.bottom,a.cornerLeft,a.cornerRight,Object.isFrozen(a),a!==first,this===TelegramWidget].join(':'));});</script>", options: options)
+        let h = try Harness("<script>var first=TelegramWidget.contentSafeAreaInset;console.log('first='+JSON.stringify(first));TelegramWidget.onEvent('contentSafeAreaChanged',function(){var a=TelegramWidget.contentSafeAreaInset;console.log('changed='+[a.bottom,a.cornerLeft,a.cornerRight,Object.isFrozen(a),a!==first,this===TelegramWidget].join(':'));});</script>", options: options)
         h.pump { h.logs.contains { $0.hasPrefix("first=") } }
         XCTAssertTrue(h.logs.contains("first={\"top\":0,\"right\":0,\"bottom\":24,\"left\":0,\"cornerLeft\":0,\"cornerRight\":72}"), "\(h.logs)")
         let messages = h.renderer.messages.compactMap { Self.object($0) }
@@ -905,7 +905,7 @@ final class SdkTests: QuickJSTestCase {
         var options = WidgetHost.Options()
         options.safeArea = WidgetSafeArea(top: 47, bottom: 34)
         options.viewportHeight = 844
-        let h = Harness("<p>x</p><script>console.log('place='+TelegramWidget.surface+':'+JSON.stringify(TelegramWidget.safeAreaInset));TelegramWidget.setResizeAnchor('bottom');</script>", options: options)
+        let h = try Harness("<p>x</p><script>console.log('place='+TelegramWidget.surface+':'+JSON.stringify(TelegramWidget.safeAreaInset));TelegramWidget.setResizeAnchor('bottom');</script>", options: options)
         h.pump { h.logs.contains { $0.hasPrefix("place=") } && h.host.diagnostics.resizeAnchor == .bottom }
         XCTAssertEqual(h.logs.first { $0.hasPrefix("place=") }, "place=message:{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0}")
         let surface = try XCTUnwrap(h.renderer.messages.compactMap { Self.object($0) }.first { $0["type"] as? String == "surface" })
@@ -924,7 +924,7 @@ final class SdkTests: QuickJSTestCase {
         options.safeArea = WidgetSafeArea(top: 120, bottom: 34, left: -5)
         options.contentSafeArea = WidgetContentSafeArea(top: 90, bottom: 150, left: 40, cornerRight: 64)
         options.viewportHeight = 844
-        let h = Harness("<p>x</p><script>var d=TelegramWidget.safeAreaInset,c=TelegramWidget.contentSafeAreaInset;console.log('place='+[TelegramWidget.surface,d.top,d.bottom,d.left,c.top,c.bottom,c.left,c.cornerRight,String(TelegramWidget.chatType)].join(':'));TelegramWidget.onEvent('safeAreaChanged',function(){var a=TelegramWidget.safeAreaInset;console.log('changed='+[a.top,a.left,a.right,a.bottom,Object.isFrozen(a),a!==d].join(':'));});TelegramWidget.setResizeAnchor('bottom');</script>", options: options)
+        let h = try Harness("<p>x</p><script>var d=TelegramWidget.safeAreaInset,c=TelegramWidget.contentSafeAreaInset;console.log('place='+[TelegramWidget.surface,d.top,d.bottom,d.left,c.top,c.bottom,c.left,c.cornerRight,String(TelegramWidget.chatType)].join(':'));TelegramWidget.onEvent('safeAreaChanged',function(){var a=TelegramWidget.safeAreaInset;console.log('changed='+[a.top,a.left,a.right,a.bottom,Object.isFrozen(a),a!==d].join(':'));});TelegramWidget.setResizeAnchor('bottom');</script>", options: options)
         h.pump { h.logs.contains { $0.hasPrefix("place=") } && h.host.diagnostics.height > 0 }
         XCTAssertEqual(h.logs.first { $0.hasPrefix("place=") }, "place=profile:120:34:0:90:150:40:0:null", "as passed, a negative side 0, no corners and no chat on a page")
         let messages = h.renderer.messages.compactMap { Self.object($0) }
@@ -968,7 +968,7 @@ final class SdkTests: QuickJSTestCase {
         ".then(function(b){out('ok:'+b.result);},function(e){out('err:'+e.code);return TelegramWidget.wallet.sendTransaction(JSON.parse('" + txJson + "'),'again').catch(function(e2){out('again:'+e2.code);});});};</script>"
 
     /// `TelegramWidget.wallet` only where the client has the wallet and the widget may ask the bot; never in a preview.
-    func testWalletOnlyWhereTheClientHasItAndTheWidgetMayAsk() {
+    func testWalletOnlyWhereTheClientHasItAndTheWidgetMayAsk() throws {
         let probe = "<script>console.log('w='+(TelegramWidget.wallet===null?'null':typeof TelegramWidget.wallet.sendTransaction+Object.isFrozen(TelegramWidget.wallet)));</script>"
         let cases: [(WidgetContext, String)] = [
             (WidgetContext(canQuery: true, backgroundQuery: true, chatType: .private, wallet: true), "w=functiontrue"),
@@ -978,7 +978,7 @@ final class SdkTests: QuickJSTestCase {
             (WidgetContext(canQuery: true, chatType: .private, preview: true, wallet: true), "w=null"),
         ]
         for (context, expect) in cases {
-            let h = harness(probe, context)
+            let h = try harness(probe, context)
             h.pump { h.logs.contains { $0.hasPrefix("w=") } }
             XCTAssertEqual(h.logs.first { $0.hasPrefix("w=") }, expect, "\(context)")
         }
@@ -986,15 +986,15 @@ final class SdkTests: QuickJSTestCase {
 
     /// A tap pays: the request asks for the wallet, the bot answers with the transaction, the call on that answer goes
     /// out without a new tap (the grant), the bot's answer to the payment resolves it.
-    func testATapPaysOnTheAnswerToItsRequest() {
+    func testATapPaysOnTheAnswerToItsRequest() throws {
         var context = Self.privateChat
         context.wallet = true
-        let h = harness(Self.payer, context)
+        let h = try harness(Self.payer, context)
         var asked: [WidgetRequest] = []
         var calls: [WalletCall] = []
         h.host.onRequest = { request, respond in asked.append(request); respond(.success(WidgetRequestAnswer(result: Self.txJson))) }
         h.host.onWallet = { call, respond in calls.append(call); respond(.success(WidgetRequestAnswer(result: "thanks"))) }
-        h.click(Self.button)
+        try h.click(Self.button)
         XCTAssertEqual(log(h, entries: 2), "tx ok:thanks")
         XCTAssertEqual(asked, [WidgetRequest(data: "pay:42", wallet: true)])
         XCTAssertEqual(calls, [.sendTransaction(Self.tx, data: "paid:42")])
@@ -1003,24 +1003,24 @@ final class SdkTests: QuickJSTestCase {
 
     /// The user declines: REJECTED, and a refusal brings no grant (the next call needs a tap); a request's failure
     /// `.rejected` is FAILED there; from a timer neither a wallet call nor a request for the wallet goes out.
-    func testRefusalsAndTheBackground() {
-        let h = harness(Self.payer, WidgetContext(canQuery: true, chatType: .group, wallet: true))
+    func testRefusalsAndTheBackground() throws {
+        let h = try harness(Self.payer, WidgetContext(canQuery: true, chatType: .group, wallet: true))
         var calls = 0
         h.host.onRequest = { _, respond in respond(.success(WidgetRequestAnswer(result: Self.txJson))) }
         h.host.onWallet = { _, respond in calls += 1; respond(.failure(.rejected)) }
-        h.click(Self.button)
+        try h.click(Self.button)
         XCTAssertEqual(log(h, entries: 3), "tx err:REJECTED again:NOT_ALLOWED")
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(h.host.diagnostics.diags["request-blocked"]?.details, ["wallet.sendTransaction refused (no-activation): it needs a tap on the visible widget, or the answer to a call made by a tap within 10 s; one call each"])
 
-        let plain = harness(Self.requester, Self.group)
+        let plain = try harness(Self.requester, Self.group)
         plain.host.onRequest = { _, respond in respond(.failure(.rejected)) }
-        plain.click(Self.button)
+        try plain.click(Self.button)
         XCTAssertEqual(tapLog(plain, entries: 2), "err:tap2:WidgetRequestError:BUSY err:tap:WidgetRequestError:FAILED")
 
         var context = Self.privateChat
         context.wallet = true
-        let timer = harness("<script>var log=[];function out(s){log.push(s);console.log('log='+log.join(' '));}setTimeout(function(){" +
+        let timer = try harness("<script>var log=[];function out(s){log.push(s);console.log('log='+log.join(' '));}setTimeout(function(){" +
             "TelegramWidget.wallet.signData({type:'text',text:'x'},'s').catch(function(e){out('sign:'+e.code);});" +
             "TelegramWidget.request('w',{wallet:true}).catch(function(e){out('rq:'+e.code);});},0);</script>", context)
         timer.host.onRequest = { _, respond in calls += 100; respond(.success(WidgetRequestAnswer())) }
@@ -1030,20 +1030,20 @@ final class SdkTests: QuickJSTestCase {
     }
 
     /// signData on a tap with its payload as checked; a client without `onWallet` at delivery refuses (`unsupported`).
-    func testSignDataOnATapAndNoClientSide() {
+    func testSignDataOnATapAndNoClientSide() throws {
         let html = "<button id='b'>s</button><script>document.getElementById('b').onclick=function(){" +
             "TelegramWidget.wallet.signData({type:'text',text:'I agree',network:null},'sign:1').then(function(a){console.log('ok:'+a.result);},function(e){console.log('err:'+e.code);});};</script>"
         let context = WidgetContext(isCopy: true, canQuery: true, wallet: true)
-        let h = harness(html, context)
+        let h = try harness(html, context)
         var calls: [WalletCall] = []
         h.host.onWallet = { call, respond in calls.append(call); respond(.success(WidgetRequestAnswer(result: "signed"))) }
-        h.click(Self.button)
+        try h.click(Self.button)
         h.pump { h.logs.contains { $0.hasPrefix("ok:") || $0.hasPrefix("err:") } }
         XCTAssertTrue(h.logs.contains("ok:signed"), "\(h.logs)")
         XCTAssertEqual(calls, [.signData(SignDataPayload(type: .text, text: "I agree"), data: "sign:1")])
 
-        let none = harness(html, context)
-        none.click(Self.button)
+        let none = try harness(html, context)
+        try none.click(Self.button)
         none.pump { none.logs.contains { $0.hasPrefix("err:") } }
         XCTAssertTrue(none.logs.contains("err:NOT_ALLOWED"), "\(none.logs)")
         XCTAssertEqual(none.host.diagnostics.diags["request-blocked"]?.details, ["wallet call refused: the client handles no wallet calls (WidgetHost.onWallet)"])

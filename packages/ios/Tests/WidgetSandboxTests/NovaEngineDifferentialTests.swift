@@ -175,11 +175,11 @@ final class NovaEngineDifferentialTests: QuickJSTestCase {
                 // So a Nova run that differs gets two more tries against fresh native runs. If the engine then
                 // differs from itself between tries, the widget follows the clock: only its first batch can be compared.
                 var natives = [a, b], novas = [nova]
-                while !agree(novas.last!.messages, natives.last!.messages, same), novas.count < 3 {
+                while !agree(try XCTUnwrap(novas.last).messages, try XCTUnwrap(natives.last).messages, same), novas.count < 3 {
                     natives.append(run(html, engine: .native))
                     novas.append(run(html, engine: .nova))
                 }
-                let (native, last) = (natives.last!, novas.last!)
+                let (native, last) = (try XCTUnwrap(natives.last), try XCTUnwrap(novas.last))
                 if agree(last.messages, native.messages, exact) { whole += 1; continue }
                 if agree(last.messages, native.messages, same) { whole += 1; lastDigits.append(name); continue }
                 let steady = natives.allSatisfy { agree($0.messages, a.messages, same) } && novas.allSatisfy { agree($0.messages, nova.messages, same) }

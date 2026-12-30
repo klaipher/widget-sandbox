@@ -172,11 +172,11 @@ final class BoxedEngineDifferentialTests: QuickJSTestCase {
                 // So a boxed run that differs gets two more tries against fresh native runs. If the engine then
                 // differs from itself between tries, the widget follows the clock: only its first batch can be compared.
                 var natives = [a, b], boxeds = [boxed]
-                while !agree(boxeds.last!.messages, natives.last!.messages, same), boxeds.count < 3 {
+                while !agree(try XCTUnwrap(boxeds.last).messages, try XCTUnwrap(natives.last).messages, same), boxeds.count < 3 {
                     natives.append(run(html, engine: .native))
                     boxeds.append(run(html, engine: .boxed))
                 }
-                let (native, last) = (natives.last!, boxeds.last!)
+                let (native, last) = (try XCTUnwrap(natives.last), try XCTUnwrap(boxeds.last))
                 if agree(last.messages, native.messages, exact) { whole += 1; continue }
                 if agree(last.messages, native.messages, same) { whole += 1; lastDigits.append(name); continue }
                 let steady = natives.allSatisfy { agree($0.messages, a.messages, same) } && boxeds.allSatisfy { agree($0.messages, boxed.messages, same) }

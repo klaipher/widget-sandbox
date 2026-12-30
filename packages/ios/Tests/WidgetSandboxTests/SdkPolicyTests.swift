@@ -54,13 +54,13 @@ final class SdkPolicyTests: QuickJSTestCase {
         }
     }
 
-    private func actionDict(_ a: SdkPolicy.Action?) -> NSDictionary? {
+    private func actionDict(_ a: SdkPolicy.Action?) throws -> NSDictionary? {
         switch a {
         case nil: return nil
         case .ready: return ["kind": "ready"]
         case .openLink(let url): return ["kind": "openLink", "url": url]
         case .openTelegramLink(let url): return ["kind": "openTelegramLink", "url": url]
-        case .haptic(let h): return hapticDict(h)!.merging(["kind": "haptic"]) { a, _ in a } as NSDictionary
+        case .haptic(let h): return try XCTUnwrap(hapticDict(h)).merging(["kind": "haptic"]) { a, _ in a } as NSDictionary
         case .setResizeAnchor(let edge): return ["kind": "setResizeAnchor", "edge": edge.rawValue]
         case .watchPublicData(let on): return ["kind": "watchPublicData", "on": on]
         case .request(let id, let data, let wallet):
@@ -80,7 +80,7 @@ final class SdkPolicyTests: QuickJSTestCase {
         var anchors = 0, watches = 0, requests = 0, wallets = 0, copies = 0
         for c in try cases("bridge") {
             let checked = SdkPolicy.checkBridgeCall(value(c["method"]), value(c["args"]))
-            XCTAssertEqual(actionDict(checked), value(c["expect"]) as? NSDictionary, "\(short(c["method"])) \(short(c["args"]))")
+            XCTAssertEqual(try actionDict(checked), value(c["expect"]) as? NSDictionary, "\(short(c["method"])) \(short(c["args"]))")
             switch checked {
             case .setResizeAnchor?: anchors += 1
             case .watchPublicData?: watches += 1
@@ -89,7 +89,7 @@ final class SdkPolicyTests: QuickJSTestCase {
             case .copyText?: copies += 1
             default: continue
             }
-            XCTAssertNil(WidgetAction(checked!), "the anchor, the watch, a request, a wallet call and a copy are never a WidgetAction")
+            XCTAssertNil(WidgetAction(try XCTUnwrap(checked)), "the anchor, the watch, a request, a wallet call and a copy are never a WidgetAction")
         }
         XCTAssertEqual(anchors, 2, "the fixture's setResizeAnchor entries for top and bottom")
         XCTAssertEqual(watches, 2, "the fixture's watchPublicData entries for true and false")

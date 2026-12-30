@@ -72,9 +72,9 @@ final class CanvasWordsTests: QuickJSTestCase {
         }
     }
 
-    func testAPayloadIsSplicedOncePerBatch() {
+    func testAPayloadIsSplicedOncePerBatch() throws {
         let words = [0.0, 0, 0, 0, 1, 1]
-        let batch = CanvasWords.batch(words: words.span, strings: "a")!
+        let batch = try XCTUnwrap(CanvasWords.batch(words: words.span, strings: "a"))
         let json = "[{\"op\":\"canvas\",\"id\":5,\"bin\":0},{\"op\":\"canvas\",\"id\":6,\"bin\":0}]"
         let spliced = CanvasWords.splice(json, [0: batch])
         XCTAssertTrue(spliced.hasPrefix("[{\"op\":\"canvas\",\"id\":5,\"cmds\":"), spliced)
@@ -104,14 +104,14 @@ final class CanvasWordsFuzzTests: QuickJSTestCase {
         let specials: [Double] = [0, -0.0, 1, -1, 0.5, .nan, .infinity, -.infinity, 1e300, -1e300, 4096, 65536, 2_000_000, Double(Int.max), Double(Int32.min)]
         let alphabet = ["", "a", "font", "é", "😀", "\u{0}", "\\", "\"", "icon:x", "\u{FFFF}"]
         for _ in 0..<20_000 {
-            let n = Int(next() % 24)
+            let n = Int(clamping: next() % 24)
             var words: [Double] = []
             for _ in 0..<n {
-                words.append(next() % 3 == 0 ? specials[Int(next() % UInt64(specials.count))] : Double(Int(next() % 40)) - 8)
+                words.append(next() % 3 == 0 ? specials[Int(clamping: next() % UInt64(clamping: specials.count))] : Double(Int(clamping: next() % 40)) - 8)
             }
             var joined = ""
-            for _ in 0..<Int(next() % 4) {
-                joined += alphabet[Int(next() % UInt64(alphabet.count))]
+            for _ in 0..<Int(clamping: next() % 4) {
+                joined += alphabet[Int(clamping: next() % UInt64(clamping: alphabet.count))]
             }
             let batch = CanvasWords.batch(words: words.span, strings: joined)
             if let batch = batch {
