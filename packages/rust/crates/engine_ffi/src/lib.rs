@@ -199,6 +199,8 @@ struct Served {
 }
 
 impl Served {
+    /// Why there is nothing to serve when a table is null.
+    ///
     /// # Safety
     /// As `twidget_engine_serve`'s.
     unsafe fn new(
@@ -207,11 +209,11 @@ impl Served {
         build: *const u8,
         build_size: usize,
         lockdown: *const TwidgetEngineLockdown,
-    ) -> Served {
+    ) -> Result<Served, &'static str> {
         // SAFETY: the caller's promise: a valid table, copied once.
-        let stream = unsafe { *stream };
+        let stream = unsafe { stream.as_ref() }.copied().ok_or("twidget_engine: no stream")?;
         // SAFETY: the caller's promise: a valid table, copied once.
-        let platform = unsafe { *platform };
+        let platform = unsafe { platform.as_ref() }.copied().ok_or("twidget_engine: no platform")?;
         // SAFETY: the caller's promise: `build` is readable for `build_size` bytes, copied at once.
         let build = unsafe { slice(build, build_size) }.to_vec();
         // SAFETY: the caller's promise: null or a valid table, copied once.
@@ -219,7 +221,7 @@ impl Served {
         let guard = Guard::new();
         let c_stream: Arc<dyn Stream> = Arc::new(CStream { c: stream, guard: Arc::clone(&guard) });
         let c_platform: Arc<dyn Platform> = Arc::new(CPlatform { c: platform, guard: Arc::clone(&guard) });
-        Served { guard, stream: c_stream, platform: c_platform, build, lockdown }
+        Ok(Served { guard, stream: c_stream, platform: c_platform, build, lockdown })
     }
 
     /// Serves with `serve` given the stream, the build, the lockdown and the platform; once it returned no
@@ -250,20 +252,21 @@ impl Served {
     }
 }
 
-/// `bytes` handed to the glue, `*size` bytes it frees with `twidget_engine_free`; null with 0 for none.
+/// `bytes` handed to the glue, `*size` bytes it frees with `twidget_engine_free`; null with 0 for none, and null
+/// when `size` is null, for the glue could not free them.
 ///
 /// # Safety
-/// `size` is writable.
+/// `size` is null or writable.
 unsafe fn leak(bytes: Vec<u8>, size: *mut usize) -> *mut u8 {
-    let mut bytes = bytes.into_boxed_slice();
-    // SAFETY: the caller's writable size.
-    unsafe { *size = bytes.len() };
+    if size.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: not null (just checked), so the caller's writable size.
+    unsafe { size.write(bytes.len()) };
     if bytes.is_empty() {
         return std::ptr::null_mut();
     }
-    let p = bytes.as_mut_ptr();
-    std::mem::forget(bytes);
-    p
+    Box::into_raw(bytes.into_boxed_slice()).cast::<u8>()
 }
 
 /// Serves one engine stream until it ends, on the calling thread (`SandboxRemoteEngineEnd::serve`): why it
@@ -284,9 +287,12 @@ pub unsafe extern "C" fn twidget_engine_serve(
     reason_size: *mut usize,
 ) -> *mut u8 {
     // SAFETY: the caller's promises, passed on.
-    let served = unsafe { Served::new(stream, platform, build, build_size, lockdown) };
-    // SAFETY: the caller's promises, passed on.
-    unsafe { served.run(reason_size, twidget_server::serve) }
+    match unsafe { Served::new(stream, platform, build, build_size, lockdown) } {
+        // SAFETY: the caller's promises, passed on.
+        Ok(served) => unsafe { served.run(reason_size, twidget_server::serve) },
+        // SAFETY: the caller's writable size.
+        Err(why) => unsafe { leak(why.as_bytes().to_vec(), reason_size) },
+    }
 }
 
 /// Frees what `twidget_engine_serve`, `twidget_engine_serve_hosting` or `twidget_hosted_platform_request`
@@ -301,4 +307,44 @@ pub unsafe extern "C" fn twidget_engine_free(bytes: *mut u8, size: usize) {
     }
     // SAFETY: the box `leak` leaked, of that length.
     drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(bytes, size)) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::{null, null_mut};
+
+    /// A null table serves nothing and says which; a null handle or link does nothing.
+    #[test]
+    fn null_tables_and_handles_do_nothing() {
+        let stream = TwidgetEngineStream { context: null_mut(), read: None, write: None, shutdown: None };
+        let mut size = 0usize;
+        // SAFETY: null tables, a null build of size 0 and a live size.
+        let reason = unsafe { twidget_engine_serve(null(), null(), null(), 0, null(), &mut size) };
+        // SAFETY: the `size` bytes just handed over, not freed yet.
+        assert_eq!(unsafe { slice(reason, size) }, b"twidget_engine: no stream");
+        // SAFETY: what serving returned, with its own size, freed once.
+        unsafe { twidget_engine_free(reason, size) };
+        // SAFETY: a live table, a null one and a live size.
+        let reason = unsafe { twidget_engine_serve_hosting(&stream, null(), null(), 0, null(), null(), &mut size) };
+        // SAFETY: the `size` bytes just handed over, not freed yet.
+        assert_eq!(unsafe { slice(reason, size) }, b"twidget_engine: no platform");
+        // SAFETY: what serving returned, with its own size, freed once.
+        unsafe { twidget_engine_free(reason, size) };
+        // SAFETY: null tables, and a null size, which gets no reason.
+        assert!(unsafe { twidget_engine_serve(null(), null(), null(), 0, null(), null_mut()) }.is_null());
+
+        let mut answer = std::ptr::dangling_mut::<u8>();
+        // SAFETY: a null handle, and live places for the answer.
+        assert!(!unsafe { twidget_hosted_platform_request(null(), null(), 0, &mut answer, &mut size) });
+        assert!(answer.is_null() && size == 0);
+        // SAFETY: a null handle.
+        unsafe { twidget_hosted_platform_send(null(), null(), 0) };
+        // SAFETY: a null link.
+        unsafe { twidget_hosted_renderer_message(null(), null(), 0) };
+        // SAFETY: a null link.
+        unsafe { twidget_hosted_renderer_diag(null(), null(), 0, null(), 0) };
+        // SAFETY: null does nothing.
+        unsafe { twidget_hosted_platform_release(null_mut()) };
+    }
 }

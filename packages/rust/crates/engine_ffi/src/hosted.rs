@@ -273,7 +273,11 @@ pub unsafe extern "C" fn twidget_engine_serve_hosting(
     reason_size: *mut usize,
 ) -> *mut u8 {
     // SAFETY: the caller's promises, read once and copied.
-    let served = unsafe { Served::new(stream, platform, build, build_size, lockdown) };
+    let served = match unsafe { Served::new(stream, platform, build, build_size, lockdown) } {
+        Ok(served) => served,
+        // SAFETY: the caller's writable size.
+        Err(why) => return unsafe { leak(why.as_bytes().to_vec(), reason_size) },
+    };
     // SAFETY: the caller's promise: null or a valid table, copied once.
     let renderers = unsafe { renderers.as_ref() }.copied();
     let renderers = renderers.map(|c| factory(c, Arc::clone(&served.guard)));
@@ -291,8 +295,8 @@ pub unsafe extern "C" fn twidget_engine_serve_hosting(
 /// `platform` is a handle the glue still holds; `bytes` is readable for `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twidget_hosted_platform_send(platform: *const TwidgetHostedPlatform, bytes: *const u8, size: usize) {
-    // SAFETY: the caller's promise: a handle the glue still holds.
-    let platform = unsafe { &*platform };
+    // SAFETY: the caller's promise: a handle the glue still holds; null does nothing.
+    let Some(platform) = (unsafe { platform.as_ref() }) else { return };
     // SAFETY: the caller's promise: readable for `size` bytes during the call.
     let bytes = unsafe { slice(bytes, size) };
     platform.platform.send(bytes);
@@ -313,11 +317,11 @@ pub unsafe extern "C" fn twidget_hosted_platform_request(
     answer: *mut *mut u8,
     answer_size: *mut usize,
 ) -> bool {
-    // SAFETY: the caller's promise: a handle the glue still holds.
-    let platform = unsafe { &*platform };
+    // SAFETY: the caller's promise: a handle the glue still holds; null answers none.
+    let platform = unsafe { platform.as_ref() };
     // SAFETY: the caller's promise: readable for `size` bytes during the call.
     let bytes = unsafe { slice(bytes, size) };
-    match platform.platform.request(bytes) {
+    match platform.and_then(|platform| platform.platform.request(bytes)) {
         Some(text) => {
             // SAFETY: the caller's writable size.
             let buffer = unsafe { leak(text, answer_size) };
@@ -354,8 +358,8 @@ pub unsafe extern "C" fn twidget_hosted_platform_release(platform: *mut TwidgetH
 /// `link` is valid (until the renderer's `free` returned); `bytes` is readable for `size` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn twidget_hosted_renderer_message(link: *const TwidgetHostedLink, bytes: *const u8, size: usize) {
-    // SAFETY: the caller's promise: valid until the renderer's `free` returned.
-    let link = unsafe { &*link };
+    // SAFETY: the caller's promise: valid until the renderer's `free` returned; null does nothing.
+    let Some(link) = (unsafe { link.as_ref() }) else { return };
     // SAFETY: the caller's promise: readable for `size` bytes during the call.
     let bytes = unsafe { slice(bytes, size) };
     if let Some(link) = link.link() {
@@ -375,8 +379,8 @@ pub unsafe extern "C" fn twidget_hosted_renderer_diag(
     detail: *const u8,
     detail_size: usize,
 ) {
-    // SAFETY: the caller's promise: valid until the renderer's `free` returned.
-    let link = unsafe { &*link };
+    // SAFETY: the caller's promise: valid until the renderer's `free` returned; null does nothing.
+    let Some(link) = (unsafe { link.as_ref() }) else { return };
     // SAFETY: the caller's promise: `kind` is readable for its size during the call.
     let kind = unsafe { slice(kind, kind_size) };
     // SAFETY: the caller's promise: `detail` is readable for its size during the call.
