@@ -4,7 +4,7 @@ import WidgetSandboxProtocol
 
 final class TaskRendererHostTests: QuickJSTestCase {
     private class Probe: Renderer {
-        let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 360, height: 200))
+        let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 360, height: 200)) }  // XCTest runs these on the main thread
         var onMessage: ((String) -> Void)?
         var onDiag: ((String, String) -> Void)?
         var messages: [[String: Any]] = []

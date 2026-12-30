@@ -145,10 +145,10 @@ final class NovaEngineTests: QuickJSTestCase {
         for backend in [QuickJSBackend.native, .nova] {
             let js = try context(backend)
             js.registerWordsFunction("__w") { number, words, text in
-                seen[backend, default: []].append("w \(number) \(Array(words)) \(text.unicodeScalars.map { $0.value })")
+                seen[backend, default: []].append("w \(number) \(words.array) \(text.unicodeScalars.map { $0.value })")
             }
             js.registerOpsFunction("__o") { words, strings in
-                seen[backend, default: []].append("o \(Array(words)) \(Array(strings))")
+                seen[backend, default: []].append("o \(words.array) \(strings.array)")
             }
             _ = answer(js, """
                 __w(3, new Float64Array([1.5, -2, 1e300]), 'a\\u0000\\u00e9');

@@ -10,39 +10,42 @@
 // under it, which turns any overflow into a catchable RangeError.
 
 import Foundation
+import Synchronization
 
-public final class JSThread {
+public final class JSThread: Sendable {
     /// Real stack of the thread; `QuickJSContext.maxStackBytes` must stay below it.
     public static let stackSize = 8 << 20
     /// Safe QuickJS limit for a context that only ever runs on a `JSThread`.
     public static let jsStackLimit = 6 << 20
 
-    private let thread: Thread
+    // Set once in init; only `start`, `isCurrent` and stack size are used, which Thread allows from any thread.
+    private nonisolated(unsafe) let thread: Thread
     private let state = State()
 
-    private final class State {
-        let lock = NSLock()
-        var runLoop: CFRunLoop?
-        var early: [() -> Void] = []
+    private final class State: @unchecked Sendable {
+        struct Shared {
+            var runLoop: CFRunLoop?
+            var early: [() -> Void] = []
+            var operationWatchdog: (() -> (() -> Void))?
+        }
+        let shared = Guarded(Shared())
+        /// The thread's own.
         var stopped = false
-        var operationWatchdog: (() -> (() -> Void))?
 
         func enter() {
             // A port keeps the run loop alive while there is nothing scheduled.
             RunLoop.current.add(Port(), forMode: .default)
             let loop = CFRunLoopGetCurrent()!
-            lock.lock()
-            runLoop = loop
-            lock.unlock()
+            shared.withLock { $0.runLoop = loop }
             runEarly()
             if !stopped { CFRunLoopRun() }
         }
 
         private func runEarly() {
-            lock.lock()
-            var queued = early
-            early = []
-            lock.unlock()
+            var queued = shared.withLock { shared in
+                defer { shared.early = [] }
+                return shared.early
+            }
             for i in queued.indices {
                 autoreleasepool { queued[i]() }
                 queued[i] = {}
@@ -52,47 +55,40 @@ public final class JSThread {
 
     public init(name: String, qos: QualityOfService = .userInitiated) {
         let state = self.state
-        thread = Thread { state.enter() }
-        thread.name = name
-        thread.stackSize = Self.stackSize
-        thread.qualityOfService = qos
-        thread.start()
+        unsafe thread = Thread { state.enter() }
+        unsafe thread.name = name
+        unsafe thread.stackSize = Self.stackSize
+        unsafe thread.qualityOfService = qos
+        unsafe thread.start()
     }
 
     public var operationWatchdog: (() -> (() -> Void))? {
-        get {
-            state.lock.lock()
-            defer { state.lock.unlock() }
-            return state.operationWatchdog
-        }
-        set {
-            state.lock.lock()
-            state.operationWatchdog = newValue
-            state.lock.unlock()
-        }
+        get { state.shared.withLock { $0.operationWatchdog } }
+        set { state.shared.withLock { $0.operationWatchdog = newValue } }
     }
 
-    public var isCurrent: Bool { Thread.current === thread }
+    public var isCurrent: Bool { unsafe Thread.current === thread }
 
     /// Runs `block` on the thread, after everything queued before it.
     public func async(_ block: @escaping () -> Void) {
-        state.lock.lock()
-        let guarded: () -> Void
-        if let watchdog = state.operationWatchdog {
-            guarded = {
-                let finish = watchdog()
-                defer { finish() }
-                block()
+        let pending: (runLoop: CFRunLoop, block: () -> Void)? = state.shared.withLock { shared in
+            let guarded: () -> Void
+            if let watchdog = shared.operationWatchdog {
+                guarded = {
+                    let finish = watchdog()
+                    defer { finish() }
+                    block()
+                }
+            } else {
+                guarded = block
             }
-        } else {
-            guarded = block
+            guard let runLoop = shared.runLoop else {
+                shared.early.append(guarded)
+                return nil
+            }
+            return (runLoop, guarded)
         }
-        guard let runLoop = state.runLoop else {
-            state.early.append(guarded)
-            state.lock.unlock()
-            return
-        }
-        state.lock.unlock()
+        guard let (runLoop, guarded) = pending else { return }
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue, guarded)
         CFRunLoopWakeUp(runLoop)
     }
@@ -110,13 +106,14 @@ public final class JSThread {
         return result!
     }
 
-    public final class Scheduled {
-        fileprivate var cancelled = false
+    /// `@unchecked`: `cancelled` is atomic; the timer is the thread's, and the owner is set before the handle is handed out.
+    public final class Scheduled: @unchecked Sendable {
+        fileprivate let cancelled = Atomic<Bool>(false)
         fileprivate weak var timer: Timer?
         fileprivate weak var owner: JSThread?
         /// Safe from any thread; the block will not run after this returns.
         public func cancel() {
-            cancelled = true
+            cancelled.store(true, ordering: .sequentiallyConsistent)
             guard let owner else { return }
             if owner.isCurrent {
                 timer?.invalidate()
@@ -131,10 +128,8 @@ public final class JSThread {
         let handle = Scheduled()
         handle.owner = self
         async { [state] in
-            if handle.cancelled { return }
-            state.lock.lock()
-            let watchdog = state.operationWatchdog
-            state.lock.unlock()
+            if handle.cancelled.load(ordering: .sequentiallyConsistent) { return }
+            let watchdog = state.shared.withLock { $0.operationWatchdog }
             let action: () -> Void
             if let watchdog = watchdog {
                 action = {
@@ -145,8 +140,10 @@ public final class JSThread {
             } else {
                 action = block
             }
+            // Runs on this thread's run loop, where it was made.
+            nonisolated(unsafe) let run = action
             let t = Timer(timeInterval: max(0, delay), repeats: false) { _ in
-                if !handle.cancelled { action() }
+                if !handle.cancelled.load(ordering: .sequentiallyConsistent) { unsafe run() }
             }
             handle.timer = t
             CFRunLoopAddTimer(CFRunLoopGetCurrent(), t, CFRunLoopMode.defaultMode)

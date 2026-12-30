@@ -1,16 +1,18 @@
 import Foundation
 import QuartzCore
 
-public final class WidgetNativeWatchdog {
+public final class WidgetNativeWatchdog: Sendable {
     public static let shared = WidgetNativeWatchdog()
-    private let lock = NSLock()
+    private struct State {
+        var active: [UUID: TimeInterval] = [:]
+        var failed = false
+    }
+    private let state = Guarded(State())
     private let timer: DispatchSourceTimer
     private let timeout: TimeInterval
-    private let expired: () -> Void
-    private var active: [UUID: TimeInterval] = [:]
-    private var failed = false
+    private let expired: @Sendable () -> Void
 
-    public init(timeout: TimeInterval = 8, expired: @escaping () -> Void = { _exit(EXIT_FAILURE) }) {
+    public init(timeout: TimeInterval = 8, expired: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) }) {
         self.timeout = timeout
         self.expired = expired
         timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "widget.native.watchdog", qos: .utility))
@@ -21,33 +23,30 @@ public final class WidgetNativeWatchdog {
 
     public func begin() -> () -> Void {
         let id = UUID()
-        lock.lock()
-        guard !failed else { lock.unlock(); return {} }
-        let overloaded = active.count >= 128
-        if !overloaded { active[id] = CACurrentMediaTime() + timeout }
-        lock.unlock()
+        let overloaded: Bool? = state.withLock { state in
+            guard !state.failed else { return nil }
+            let overloaded = state.active.count >= 128
+            if !overloaded { state.active[id] = CACurrentMediaTime() + timeout }
+            return overloaded
+        }
+        guard let overloaded else { return {} }
         if overloaded { fail() }
         return { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            self.active.removeValue(forKey: id)
-            self.lock.unlock()
+            self?.state.withLock { _ = $0.active.removeValue(forKey: id) }
         }
     }
 
     private func check() {
         let now = CACurrentMediaTime()
-        lock.lock()
-        let timedOut = active.values.contains { $0 <= now }
-        lock.unlock()
+        let timedOut = state.withLock { $0.active.values.contains { $0 <= now } }
         if timedOut { fail() }
     }
 
     private func fail() {
-        lock.lock()
-        let first = !failed
-        failed = true
-        lock.unlock()
+        let first = state.withLock { state in
+            defer { state.failed = true }
+            return !state.failed
+        }
         if first { expired() }
     }
 

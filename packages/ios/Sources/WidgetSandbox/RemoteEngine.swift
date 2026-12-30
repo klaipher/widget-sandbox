@@ -93,10 +93,12 @@ public protocol SandboxRemoteSink: AnyObject {
 public final class SandboxRemoteServer: SandboxEngineDelegate {
     public let engine: SandboxEngine
     private let sink: SandboxRemoteSink
-    private let lock = NSLock()
-    private var nextRequest = 0
-    private var pending: [Int: WidgetRequestCompletion] = [:]
-    private var closed = false
+    private struct Requests {
+        var next = 0
+        var pending: [Int: WidgetRequestCompletion] = [:]
+        var closed = false
+    }
+    private let requests = Guarded(Requests())
     private var taskDepth = 0
     private var announcedDepth = 0
 
@@ -128,19 +130,17 @@ public final class SandboxRemoteServer: SandboxEngineDelegate {
     public func collectGarbage() { engine.collectGarbage() }
 
     public func answer(request id: Int, outcome: SandboxRemoteOutcome) {
-        lock.lock()
-        let respond = pending.removeValue(forKey: id)
-        lock.unlock()
+        let respond = requests.withLock { $0.pending.removeValue(forKey: id) }
         respond?.settle(outcome.completion)
     }
 
     /// The client is gone: the widget dies with its connection, its requests are refused.
     public func close() {
-        lock.lock()
-        closed = true
-        let open = pending
-        pending.removeAll()
-        lock.unlock()
+        let open = requests.withLock { requests in
+            requests.closed = true
+            defer { requests.pending.removeAll() }
+            return requests.pending
+        }
         open.values.forEach { $0.unsupported() }
         engine.terminate()
     }
@@ -196,15 +196,13 @@ public final class SandboxRemoteServer: SandboxEngineDelegate {
     }
 
     private func forward(_ respond: WidgetRequestCompletion, send: (Int) -> Void) {
-        lock.lock()
-        if closed {
-            lock.unlock()
-            return respond.unsupported()
+        let id: Int? = requests.withLock { requests in
+            guard !requests.closed else { return nil }
+            requests.next += 1
+            requests.pending[requests.next] = respond
+            return requests.next
         }
-        nextRequest += 1
-        let id = nextRequest
-        pending[id] = respond
-        lock.unlock()
+        guard let id else { return respond.unsupported() }
         send(id)
     }
 }
@@ -463,14 +461,14 @@ public enum SandboxRemoteCoding {
     }
 
     public static func encode(binary payload: BinaryOpsPayload) -> (words: Data, strings: Data) {
-        (payload.words.withUnsafeBufferPointer { Data(buffer: $0) }, Data(payload.strings))
+        (payload.words.withUnsafeBufferPointer { unsafe Data(buffer: $0) }, Data(payload.strings))
     }
 
     public static func decodeBinary(words: Data, strings: Data) -> BinaryOpsPayload? {
         guard words.count % 4 == 0, words.count / 4 <= BinaryOps.maxWords, strings.count <= BinaryOps.maxStringBytes else { return nil }
         let count = words.count / 4
-        let decoded = [Int32](unsafeUninitializedCapacity: count) { buffer, initialized in
-            _ = words.copyBytes(to: UnsafeMutableRawBufferPointer(buffer))
+        let decoded = unsafe [Int32](unsafeUninitializedCapacity: count) { buffer, initialized in
+            _ = unsafe words.copyBytes(to: UnsafeMutableRawBufferPointer(buffer))
             initialized = count
         }
         return BinaryOpsPayload(words: decoded, strings: [UInt8](strings))
@@ -479,13 +477,13 @@ public enum SandboxRemoteCoding {
     /// `[u32 batches] { [i64 key][u32 words][f64 …][u32 strings]{[u32 bytes][utf8]} }`, little-endian.
     public static func encode(canvas: [Int: WidgetCanvasBatch]) -> Data {
         var out = Data()
-        func u32(_ v: Int) { var x = UInt32(truncatingIfNeeded: v).littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
-        func i64(_ v: Int) { var x = Int64(v).littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
+        func u32(_ v: Int) { var x = UInt32(truncatingIfNeeded: v).littleEndian; withUnsafeBytes(of: &x) { unsafe out.append(contentsOf: $0) } }
+        func i64(_ v: Int) { var x = Int64(v).littleEndian; withUnsafeBytes(of: &x) { unsafe out.append(contentsOf: $0) } }
         u32(canvas.count)
         for (key, batch) in canvas.sorted(by: { $0.key < $1.key }) {
             i64(key)
             u32(batch.words.count)
-            for w in batch.words { var x = w.bitPattern.littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
+            for w in batch.words { var x = w.bitPattern.littleEndian; withUnsafeBytes(of: &x) { unsafe out.append(contentsOf: $0) } }
             u32(batch.strings.count)
             for s in batch.strings {
                 let bytes = Array(s.utf8)

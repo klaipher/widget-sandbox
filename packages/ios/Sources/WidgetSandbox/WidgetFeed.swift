@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import CoreGraphics
 import QuartzCore
 
@@ -171,11 +172,10 @@ public final class WidgetFeedSlot {
     public fileprivate(set) var isPausedOnScreen = false
     fileprivate weak var feed: WidgetFeed?
 
-    private static var nextId = 0
+    private static let nextId = Atomic<Int>(0)
 
     public init() {
-        WidgetFeedSlot.nextId += 1
-        id = WidgetFeedSlot.nextId
+        id = WidgetFeedSlot.nextId.wrappingAdd(1, ordering: .relaxed).newValue
     }
 
     public func markLive(_ live: Bool) {
@@ -204,7 +204,8 @@ public final class WidgetFeedSlot {
 }
 
 public final class WidgetFeed {
-    public static let shared = WidgetFeed()
+    // The feed is the main thread's.
+    public nonisolated(unsafe) static let shared = WidgetFeed()
 
     public var policy = WidgetFeedPolicy()
     public var now: () -> CFTimeInterval = { CACurrentMediaTime() }
@@ -565,7 +566,8 @@ public final class WidgetFeed {
             if let delay = delay {
                 delay(followUpInterval, run)
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + followUpInterval, execute: run)
+                let handed = Handoff(value: run)
+                DispatchQueue.main.asyncAfter(deadline: .now() + followUpInterval) { handed.value() }
             }
         }
     }
@@ -585,7 +587,8 @@ public final class WidgetFeed {
         if let delay = delay {
             delay(0.12, run)
         } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: run)
+            let handed = Handoff(value: run)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { handed.value() }
         }
     }
 

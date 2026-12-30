@@ -155,8 +155,8 @@ final class EngineLifecycleTests: QuickJSTestCase {
 
     /// The delegate is written on the owner's thread and read on the JS thread.
     func testDelegateCanBeSwappedWhileTheEngineRuns() {
-        let engine = SandboxEngine(html: "<script>setInterval(function(){console.log('t')},1)</script>", config: config())
-        let delegates = (0..<4).map { _ in RecordingDelegate() }
+        nonisolated(unsafe) let engine = SandboxEngine(html: "<script>setInterval(function(){console.log('t')},1)</script>", config: config())
+        nonisolated(unsafe) let delegates = (0..<4).map { _ in RecordingDelegate() }
         engine.delegate = delegates[0]
         engine.start()
         DispatchQueue.concurrentPerform(iterations: 4) { i in

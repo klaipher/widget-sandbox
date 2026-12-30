@@ -95,19 +95,15 @@ enum BinaryOps {
     }
 
     static func decode(_ payload: BinaryOpsPayload, table: BinaryInternTable, icons: IconExpansion? = nil) -> Result<Decoded, Failure> {
-        payload.words.withUnsafeBufferPointer { w in
-            payload.strings.withUnsafeBufferPointer { b in
-                decode(words: w, bytes: b, table: table, icons: icons)
-            }
-        }
+        decode(words: payload.words.span, bytes: payload.strings.span, table: table, icons: icons)
     }
 
+    /// The cursor over the string bytes; the bytes come with every call.
     private struct Strings {
-        let b: UnsafeBufferPointer<UInt8>
         let ascii: Bool
         var at = 0
 
-        mutating func take(_ units: Int) -> (Range<Int>, Int)? {
+        mutating func take(_ units: Int, in b: Span<UInt8>) -> (Range<Int>, Int)? {
             if ascii {
                 guard units <= b.count - at else { return nil }
                 defer { at += units }
@@ -142,18 +138,18 @@ enum BinaryOps {
         }
     }
 
-    static func decode(words w: UnsafeBufferPointer<Int32>, bytes b: UnsafeBufferPointer<UInt8>, table: BinaryInternTable, icons: IconExpansion? = nil) -> Result<Decoded, Failure> {
+    static func decode(words w: Span<Int32>, bytes b: Span<UInt8>, table: BinaryInternTable, icons: IconExpansion? = nil) -> Result<Decoded, Failure> {
         guard w.count >= 2, w.count <= maxWords, b.count <= maxStringBytes, w[0] == magic, w[1] >= 0 else { return .failure(.header) }
         var ascii = true
-        if let base = b.baseAddress {
+        do {
             var k = 0
             while k + 8 <= b.count {
-                if UnsafeRawPointer(base + k).loadUnaligned(as: UInt64.self) & 0x8080_8080_8080_8080 != 0 { ascii = false; break }
+                if unsafe b.bytes.unsafeLoadUnaligned(fromByteOffset: k, as: UInt64.self) & 0x8080_8080_8080_8080 != 0 { ascii = false; break }
                 k += 8
             }
             if ascii { while k < b.count { if b[k] >= 0x80 { ascii = false; break }; k += 1 } }
         }
-        var strings = Strings(b: b, ascii: ascii)
+        var strings = Strings(ascii: ascii)
         var interned = table.strings
         var added: [BinaryString] = []
         var reset = false
@@ -170,8 +166,8 @@ enum BinaryOps {
             return w[i]
         }
         func inline(_ units: Int32) throws -> BinaryString {
-            guard units >= 0, let (range, n) = strings.take(Int(units)) else { throw Failure.string }
-            return BinaryString(s: String(decoding: UnsafeBufferPointer(rebasing: b[range]), as: UTF8.self), units: n)
+            guard units >= 0, let (range, n) = strings.take(Int(units), in: b) else { throw Failure.string }
+            return BinaryString(s: String(utf8: b.extracting(range)), units: n)
         }
         func string(_ key: String?) throws -> BinaryString {
             let v = try word()
@@ -285,7 +281,7 @@ enum BinaryOps {
     static func json(_ op: BinaryOp, canvas: [Int: WidgetCanvasBatch], placeholders: Bool = false) -> [UInt8] {
         var out: [UInt8] = []
         func key(_ k: StaticString) {
-            out.append(contentsOf: UnsafeBufferPointer(start: k.utf8Start, count: k.utf8CodeUnitCount))
+            unsafe out.append(contentsOf: UnsafeBufferPointer(start: k.utf8Start, count: k.utf8CodeUnitCount))
         }
         func str(_ s: BinaryString) { JSONText.writeString(s.s, to: &out) }
         func num(_ n: Int) { out += Array(String(n).utf8) }

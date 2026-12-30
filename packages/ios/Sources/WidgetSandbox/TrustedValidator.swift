@@ -12,6 +12,7 @@
 // work off the main thread without a thread per bubble.
 
 import Foundation
+import Synchronization
 import WidgetSandboxProtocol
 
 public final class TrustedValidator {
@@ -20,14 +21,10 @@ public final class TrustedValidator {
     /// Validators of many widgets spread over up to four shared threads (half the cores), so one busy widget does not delay the others.
     public static let sharedThreadCount = min(4, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
     private static let extraSharedThreads = (1..<sharedThreadCount).map { JSThread(name: "widget.validator.\($0)") }
-    private static var nextSharedThread = 0
-    private static let nextSharedThreadLock = NSLock()
+    private static let nextSharedThread = Atomic<Int>(0)
 
     public static func sharedThreadForNextValidator() -> JSThread {
-        nextSharedThreadLock.lock()
-        let index = nextSharedThread % sharedThreadCount
-        nextSharedThread += 1
-        nextSharedThreadLock.unlock()
+        let index = nextSharedThread.wrappingAdd(1, ordering: .relaxed).oldValue % sharedThreadCount
         return index == 0 ? sharedThread : extraSharedThreads[index - 1]
     }
 
@@ -250,8 +247,7 @@ public final class TrustedValidator {
     public var stopped: String? { thread.sync { [self] in native?.stopReason ?? scriptStop } }
     var nativeModel: NativeValidator? { native }
     fileprivate var oracleDiagnostics = 0
-    private static let tablesLock = NSLock()
-    private static var cachedTables: [SandboxPolicy: NativeValidatorTables] = [:]
+    private static let cachedTables = Guarded<[SandboxPolicy: NativeValidatorTables]>([:])
 
     public var usesNativeModel: Bool { thread.sync { [self] in native != nil } }
 
@@ -283,12 +279,12 @@ public final class TrustedValidator {
     }
 
     private func loadTables() -> NativeValidatorTables? {
-        Self.tablesLock.lock()
-        defer { Self.tablesLock.unlock() }
-        if let cached = Self.cachedTables[policy] { return cached }
-        let tables = NativeValidatorTables(json: str("__v_tables", []))
-        Self.cachedTables[policy] = tables
-        return tables
+        Self.cachedTables.withLock { cache in
+            if let cached = cache[policy] { return cached }
+            let tables = NativeValidatorTables(json: str("__v_tables", []))
+            cache[policy] = tables
+            return tables
+        }
     }
 
     public private(set) var policy: SandboxPolicy = .compat

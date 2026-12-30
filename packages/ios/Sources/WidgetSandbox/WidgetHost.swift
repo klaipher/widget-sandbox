@@ -6,6 +6,7 @@
 // iOS and macOS share this file; `PlatformView` is UIView or NSView.
 
 import Foundation
+import Synchronization
 import WidgetSandboxProtocol
 #if canImport(UIKit)
 import UIKit
@@ -142,13 +143,12 @@ public final class WidgetHost: SandboxEngineDelegate {
     private var state = WidgetDiagnostics()
     private var retainedLogBytes = 0
     private var retainedDiagnosticBytes = 0
-    private let publishLock = NSLock()
-    private var published = WidgetDiagnostics()
-    public var diagnostics: WidgetDiagnostics {
-        publishLock.lock()
-        defer { publishLock.unlock() }
-        return published
+    private struct Publication {
+        var diagnostics = WidgetDiagnostics()
+        var scheduled = false
     }
+    private let publication = Guarded(Publication())
+    public var diagnostics: WidgetDiagnostics { publication.withLock { $0.diagnostics } }
     public let executor: WidgetExecutor
     public var rendererObject: Renderer { renderer }
     public var onChange: ((WidgetDiagnostics) -> Void)?
@@ -222,8 +222,8 @@ public final class WidgetHost: SandboxEngineDelegate {
     private var ownerVisible: Bool
     private var inWindow = false
     private var qid = 0
-    private var pendingQuery: PendingQuery?
-    private let queryLock = NSLock()
+    /// The layout query the engine's thread waits for.
+    private let waitingQuery = Guarded<PendingQuery?>(nil)
     private let maxHeight: CGFloat
     /// A profile page's checked viewport (0 in a bubble), `setViewportHeight`.
     private var viewportHeight: Double = 0
@@ -257,13 +257,15 @@ public final class WidgetHost: SandboxEngineDelegate {
             prewarmed.append("shell")
         } else if let factory = rendererFactory {
             renderer = factory(resources, theme, width)
-        } else if options.pools, let pooled = RendererPool.shared.take() {
-            pooled.setTheme(theme)
+        } else if options.pools, let pooled = unsafe RendererPool.shared.take() {
+            MainActor.assumeIsolated { pooled.setTheme(theme) }
             renderer = pooled
             rendererLoaded = true
             prewarmed.append("renderer")
         } else {
-            renderer = RendererWebView(rendererBundle: resources.rendererBundle, theme: theme, environment: options.sharedWebKit ? .shared : nil)
+            // A web view is made on the main thread only, which `assumeIsolated` checks.
+            let shared = options.sharedWebKit
+            renderer = MainActor.assumeIsolated { RendererWebView(rendererBundle: resources.rendererBundle, theme: theme, environment: shared ? .shared : nil) }
         }
         typedOps = renderer.acceptsTypedOps
         let container = shell?.container ?? WidgetShellPool.makeContainer(renderer, width: width)
@@ -341,7 +343,7 @@ public final class WidgetHost: SandboxEngineDelegate {
                 executor.async { themed.setTheme(theme) }
             }
         }
-        container.onWindowChange = { [weak self] inWindow in
+        unsafe container.onWindowChange = { [weak self] inWindow in
             self?.onExecutor {
                 self?.inWindow = inWindow
                 self?.pushVisibility()
@@ -410,9 +412,11 @@ public final class WidgetHost: SandboxEngineDelegate {
         if Thread.isMainThread {
             metered(block)
         } else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return block() }
-                self.metered(block)
+            let handed = Handoff(value: block)
+            nonisolated(unsafe) weak let host = self
+            DispatchQueue.main.async {
+                guard let host = unsafe host else { return handed.value() }
+                host.metered(handed.value)
             }
         }
     }
@@ -506,9 +510,14 @@ public final class WidgetHost: SandboxEngineDelegate {
     /// renderer cannot snapshot (not a WebView, or WebKit refused).
     public func snapshot(completion: @escaping (PlatformImage?) -> Void) {
         guard executor.isCurrent else {
+            // The caller's own, called once on the main thread.
+            let handed = Handoff(value: completion)
             return executor.async { [weak self] in
-                guard let self = self else { return DispatchQueue.main.async { completion(nil) } }
-                self.snapshot { image in DispatchQueue.main.async { completion(image) } }
+                guard let self = self else { return DispatchQueue.main.async { handed.value(nil) } }
+                self.snapshot { image in
+                    let image = Handoff(value: image)
+                    DispatchQueue.main.async { handed.value(image.value) }
+                }
             }
         }
         if destroyed { return completion(nil) }
@@ -517,8 +526,9 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     /// Sends a newer version of the widget's HTML into the running sandbox (`morphUpdates`); `completion` runs on main.
     public func morph(html: String, completion: @escaping (Bool) -> Void) {
+        let handed = Handoff(value: completion)
         engine.morph(html: html) { applied in
-            DispatchQueue.main.async { completion(applied) }
+            DispatchQueue.main.async { handed.value(applied) }
         }
     }
 
@@ -553,14 +563,12 @@ public final class WidgetHost: SandboxEngineDelegate {
         (renderer as? ParsedMessageRenderer)?.onParsedMessage = nil
         renderer.onDiag = nil
         if options.pools, options.recyclesRenderers, let web = renderer as? RendererWebView {
-            RendererPool.shared.recycle(web)
+            unsafe RendererPool.shared.recycle(web)
         } else {
             renderer.destroy()
         }
         resolveQuery(json: "{\"error\":\"dead\"}", binary: nil)
-        validatorLock.lock()
-        validatorReleased = true
-        validatorLock.unlock()
+        validatorReleased.store(true, ordering: .sequentiallyConsistent)
         if options.pools, validator.recyclable { ValidatorPool.shared.recycle(validator) }
     }
 
@@ -570,16 +578,13 @@ public final class WidgetHost: SandboxEngineDelegate {
     /// validator's thread with only the renderer call on the executor. Both keep
     /// the order of ops, queries, bridge calls and diagnostics: one serial
     /// validator, one serial paced queue.
-    private let validatorLock = NSLock()
-    private var validatorReleased = false
+    private let validatorReleased = Atomic<Bool>(false)
 
     private func validate(_ work: @escaping () -> Void) {
         let work = preservingCallback(work)
         let guarded = { [weak self] in
             guard let self = self else { return }
-            self.validatorLock.lock()
-            let released = self.validatorReleased
-            self.validatorLock.unlock()
+            let released = self.validatorReleased.load(ordering: .sequentiallyConsistent)
             if !released { work() }
         }
         if options.asyncValidation {
@@ -643,34 +648,30 @@ public final class WidgetHost: SandboxEngineDelegate {
     public static let maxPendingBatches = 64
     public static let maxPendingBytes = 64 << 20
     public static let backlogReason = "the widget engine sent ops faster than they could be validated"
-    private let backlogLock = NSLock()
-    private var backlogBatches = 0
-    private var backlogBytes = 0
+    private let backlog = Guarded((batches: 0, bytes: 0))
 
     private static func canvasBytes(_ canvas: [Int: WidgetCanvasBatch]) -> Int {
         return canvas.values.reduce(0) { total, batch in total + batch.words.count * 8 + batch.strings.reduce(0) { $0 + $1.utf8.count + 16 } }
     }
 
     private func enterBacklog(_ bytes: Int) -> Bool {
-        backlogLock.lock()
-        defer { backlogLock.unlock() }
-        guard backlogBatches < Self.maxPendingBatches, backlogBytes + bytes <= Self.maxPendingBytes else { return false }
-        backlogBatches += 1
-        backlogBytes += bytes
-        return true
+        backlog.withLock { backlog in
+            guard backlog.batches < Self.maxPendingBatches, backlog.bytes + bytes <= Self.maxPendingBytes else { return false }
+            backlog.batches += 1
+            backlog.bytes += bytes
+            return true
+        }
     }
 
     private func leaveBacklog(_ bytes: Int) {
-        backlogLock.lock()
-        backlogBatches -= 1
-        backlogBytes -= bytes
-        backlogLock.unlock()
+        backlog.withLock { backlog in
+            backlog.batches -= 1
+            backlog.bytes -= bytes
+        }
     }
 
     public var pendingValidation: (batches: Int, bytes: Int) {
-        backlogLock.lock()
-        defer { backlogLock.unlock() }
-        return (backlogBatches, backlogBytes)
+        backlog.withLock { $0 }
     }
 
     public func engine(_ engine: SandboxEngine, ops json: String, canvas: [Int: WidgetCanvasBatch]) {
@@ -746,9 +747,7 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     public func engine(_ engine: SandboxEngine, query json: String) -> (json: String, binary: Data?) {
         let pending = PendingQuery()
-        queryLock.lock()
-        pendingQuery = pending
-        queryLock.unlock()
+        waitingQuery.withLock { $0 = pending }
         validate { [self] in
             // Validation (css-tree, media query rewrite) on the validator's thread or inline; the send on main.
             let clean = validator.validateQueryForRenderer(json)
@@ -762,19 +761,17 @@ public final class WidgetHost: SandboxEngineDelegate {
             deliver(send)
         }
         if pending.semaphore.wait(timeout: .now() + 3) == .timedOut {
-            queryLock.lock()
-            if pendingQuery === pending { pendingQuery = nil }
-            queryLock.unlock()
+            waitingQuery.withLock { if $0 === pending { $0 = nil } }
             return ("{\"error\":\"timeout\"}", nil)
         }
         return (pending.json, pending.binary)
     }
 
     private func resolveQuery(json: String, binary: Data?) {
-        queryLock.lock()
-        let p = pendingQuery
-        pendingQuery = nil
-        queryLock.unlock()
+        let p = waitingQuery.withLock { waiting in
+            defer { waiting = nil }
+            return waiting
+        }
         guard let p else { return }
         p.json = json
         p.binary = binary
@@ -974,15 +971,17 @@ public final class WidgetHost: SandboxEngineDelegate {
 
     /// Embedder-trusted code run in the widget's sandbox (`SandboxEngine.evaluateTrusted`); completion on the main thread.
     public func evaluateInWidget(_ code: String, completion: @escaping (String?) -> Void) {
+        let handed = Handoff(value: completion)
         engine.evaluateTrusted(code) { value in
-            DispatchQueue.main.async { completion(value) }
+            DispatchQueue.main.async { handed.value(value) }
         }
     }
 
     /// Trusted script evaluated in the renderer (tests and diagnostics only); "null" from a renderer without script.
     public func evaluateInRenderer(_ script: String, completion: @escaping (String) -> Void) {
         guard executor.isCurrent else {
-            return executor.async { [weak self] in self?.evaluateInRenderer(script) { value in DispatchQueue.main.async { completion(value) } } }
+            let handed = Handoff(value: completion)
+            return executor.async { [weak self] in self?.evaluateInRenderer(script) { value in DispatchQueue.main.async { handed.value(value) } } }
         }
         renderer.evaluate(script) { completion($0 ?? "null") }
     }
@@ -1033,9 +1032,7 @@ public final class WidgetHost: SandboxEngineDelegate {
                 renderAckAnswered()
                 return
             }
-            queryLock.lock()
-            let match = pendingQuery?.id == id
-            queryLock.unlock()
+            let match = waitingQuery.withLock { $0?.id == id }
             guard match else { return }
             let binary = (msg["binaryBase64"] as? String).flatMap { Data(base64Encoded: $0) }
             resolveQuery(json: encoded["result"] ?? Self.json(msg["result"] ?? NSNull()), binary: binary)
@@ -1152,29 +1149,28 @@ public final class WidgetHost: SandboxEngineDelegate {
         changed()
     }
 
-    private var changeScheduled = false
     private func publish() {
-        publishLock.lock()
-        published = state
-        publishLock.unlock()
+        publication.withLock { $0.diagnostics = state }
     }
 
     private func changed() {
         // Coalesce UI updates: a misbehaving widget can emit thousands of diagnostics per second.
         onChangeOnExecutor?(state)
-        publishLock.lock()
-        published = state
-        let schedule = !changeScheduled
-        changeScheduled = true
-        publishLock.unlock()
+        let schedule = publication.withLock { publication in
+            publication.diagnostics = state
+            defer { publication.scheduled = true }
+            return !publication.scheduled
+        }
         guard schedule else { return }
+        let host = Handoff(value: self)
         DispatchQueue.main.async {
-            self.metered {
-                self.publishLock.lock()
-                self.changeScheduled = false
-                let snapshot = self.published
-                self.publishLock.unlock()
-                self.onChange?(snapshot)
+            let view = host.value
+            view.metered {
+                let snapshot = view.publication.withLock { publication in
+                    publication.scheduled = false
+                    return publication.diagnostics
+                }
+                view.onChange?(snapshot)
             }
         }
     }
@@ -1252,7 +1248,8 @@ public final class WidgetHost: SandboxEngineDelegate {
 #if canImport(UIKit)
 /// Reports window attachment to the host (the UIKit side of the off-screen pause).
 final class WidgetContainerView: UIView {
-    var onWindowChange: ((Bool) -> Void)?
+    // Set by the host before the view is in a window, read on the main thread.
+    nonisolated(unsafe) var onWindowChange: ((Bool) -> Void)?
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?(window != nil)
@@ -1263,8 +1260,10 @@ final class WidgetContainerView: UIView {
 /// has no window or when that window is not visible on any screen (minimised,
 /// fully covered, on another Space — `NSWindow.occlusionState`).
 final class WidgetContainerView: NSView {
-    var onWindowChange: ((Bool) -> Void)?
-    private var occlusionObserver: NSObjectProtocol?
+    // Set by the host before the view is in a window, read on the main thread.
+    nonisolated(unsafe) var onWindowChange: ((Bool) -> Void)?
+    // Main thread only; deinit reads it when the view is gone.
+    private nonisolated(unsafe) var occlusionObserver: NSObjectProtocol?
     /// `occlusionState` is trusted once the window server has reported on this
     /// window at all (a notification, or `.visible` seen). A process that never
     /// finishes launching NSApplication — the xctest runner — gets no occlusion
@@ -1274,27 +1273,30 @@ final class WidgetContainerView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
-        occlusionObserver = nil
+        if let occlusionObserver = unsafe occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        unsafe occlusionObserver = nil
         occlusionTrusted = false
-        if let window {
-            occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-                self?.occlusionTrusted = true
-                self?.report()
+        if let window = unsafe window {
+            unsafe occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+                // On the main queue, as asked.
+                MainActor.assumeIsolated {
+                    self?.occlusionTrusted = true
+                    self?.report()
+                }
             }
         }
         report()
     }
 
     private func report() {
-        guard let window else { return onWindowChange?(false) ?? () }
+        guard let window = unsafe window else { return unsafe onWindowChange?(false) ?? () }
         let occluded = !window.occlusionState.contains(.visible)
         if !occluded { occlusionTrusted = true }
-        onWindowChange?(occlusionTrusted ? !occluded : window.isVisible)
+        unsafe onWindowChange?(occlusionTrusted ? !occluded : window.isVisible)
     }
 
     deinit {
-        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        if let occlusionObserver = unsafe occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
     }
 }
 #endif

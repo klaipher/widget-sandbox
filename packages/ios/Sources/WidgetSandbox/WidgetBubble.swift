@@ -43,11 +43,11 @@ public final class WidgetBubble {
 
     /// The API before SDK v1: a plain colour scheme, `"dark"` or `"light"`.
     @available(*, deprecated, message: "pass a WidgetTheme (SDK v1)")
-    public convenience init(html: String, theme: String, width: CGFloat, options: WidgetHost.Options = WidgetHost.Options(), feed: WidgetFeed? = .shared, rendererFactory: RendererFactory? = nil) {
+    public convenience init(html: String, theme: String, width: CGFloat, options: WidgetHost.Options = WidgetHost.Options(), feed: WidgetFeed? = unsafe .shared, rendererFactory: RendererFactory? = nil) {
         self.init(html: html, theme: WidgetTheme(colorScheme: theme), width: width, options: options, feed: feed, rendererFactory: rendererFactory)
     }
 
-    public init(html: String, theme: WidgetTheme, width: CGFloat, options: WidgetHost.Options = WidgetHost.Options(), feed: WidgetFeed? = .shared, rendererFactory: RendererFactory? = nil) {
+    public init(html: String, theme: WidgetTheme, width: CGFloat, options: WidgetHost.Options = WidgetHost.Options(), feed: WidgetFeed? = unsafe .shared, rendererFactory: RendererFactory? = nil) {
         self.html = html
         self.theme = theme
         self.width = width
@@ -266,8 +266,10 @@ public final class WidgetBubble {
         self.host = host
         configure?(host)
         onHostChange?()
-        DispatchQueue.main.asyncAfter(deadline: .now() + bootGrace) { [weak self] in
-            self?.settleBootVisibility(generation)
+        // Main thread, as the bubble's whole API.
+        nonisolated(unsafe) weak let bubble = self
+        DispatchQueue.main.asyncAfter(deadline: .now() + bootGrace) {
+            unsafe bubble?.settleBootVisibility(generation)
         }
         return host
     }

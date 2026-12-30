@@ -1,25 +1,22 @@
 import Foundation
 import QuartzCore
+import Synchronization
 
-public final class WidgetExecutor {
-    private let lock = NSLock()
-    private var queue: DispatchQueue?
+public final class WidgetExecutor: Sendable {
+    private struct State {
+        var queue: DispatchQueue?
+        var pacedBlocks: [() -> Void] = []
+        var pacedDrainQueued = false
+    }
+    private let state: Guarded<State>
 
     public init(queue: DispatchQueue? = nil) {
-        self.queue = queue
+        state = Guarded(State(queue: queue))
     }
 
-    public var isMain: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return queue == nil
-    }
+    public var isMain: Bool { current == nil }
 
-    private var current: DispatchQueue? {
-        lock.lock()
-        defer { lock.unlock() }
-        return queue
-    }
+    private var current: DispatchQueue? { state.withLock { $0.queue } }
 
     public var isCurrent: Bool {
         if let queue = current {
@@ -45,13 +42,10 @@ public final class WidgetExecutor {
         }
     }
 
-    private static let urgentLock = NSLock()
-    private static var urgentByQueue: [ObjectIdentifier: [(WidgetExecutor, () -> Void)]] = [:]
+    private static let urgentByQueue = Guarded<[ObjectIdentifier: [(WidgetExecutor, () -> Void)]]>([:])
 
     private static func runUrgent(_ queue: DispatchQueue) {
-        urgentLock.lock()
-        let items = urgentByQueue.removeValue(forKey: ObjectIdentifier(queue)) ?? []
-        urgentLock.unlock()
+        let items = urgentByQueue.withLock { $0.removeValue(forKey: ObjectIdentifier(queue)) } ?? []
         for (executor, block) in items {
             if executor.current === queue {
                 block()
@@ -62,14 +56,17 @@ public final class WidgetExecutor {
     }
 
     private func enqueue(_ queue: DispatchQueue, _ block: @escaping () -> Void, moved: @escaping (@escaping () -> Void) -> Void) {
+        // Handed to the executor, which alone runs them.
+        let block = Handoff(value: block)
+        let moved = Handoff(value: moved)
         queue.async {
             if self.current === queue {
                 WidgetExecutor.wrapped {
                     WidgetExecutor.runUrgent(queue)
-                    block()
+                    block.value()
                 }()
             } else {
-                moved(block)
+                moved.value(block.value)
             }
         }
     }
@@ -78,9 +75,7 @@ public final class WidgetExecutor {
         guard let queue = current else {
             return async(block)
         }
-        WidgetExecutor.urgentLock.lock()
-        WidgetExecutor.urgentByQueue[ObjectIdentifier(queue), default: []].append((self, block))
-        WidgetExecutor.urgentLock.unlock()
+        WidgetExecutor.urgentByQueue.withLock { $0[ObjectIdentifier(queue), default: []].append((self, block)) }
         queue.async {
             WidgetExecutor.wrapped {
                 WidgetExecutor.runUrgent(queue)
@@ -88,30 +83,27 @@ public final class WidgetExecutor {
         }
     }
 
-    private var pacedBlocks: [() -> Void] = []
-    private var pacedDrainQueued = false
-
     public func paced(_ block: @escaping () -> Void) {
         guard let queue = current else {
             return MainPacer.shared.async(block)
         }
-        lock.lock()
-        pacedBlocks.append(block)
-        let start = !pacedDrainQueued
-        pacedDrainQueued = true
-        lock.unlock()
+        let start = state.withLock { state in
+            state.pacedBlocks.append(block)
+            defer { state.pacedDrainQueued = true }
+            return !state.pacedDrainQueued
+        }
         if start {
             enqueue(queue, { [weak self] in self?.drainPaced() }) { [weak self] _ in DispatchQueue.main.async { self?.drainPaced() } }
         }
     }
 
     private func drainPaced() {
-        lock.lock()
-        let blocks = pacedBlocks
-        pacedBlocks.removeAll()
-        pacedDrainQueued = false
-        let moved = queue == nil
-        lock.unlock()
+        let (blocks, moved) = state.withLock { state in
+            let blocks = state.pacedBlocks
+            state.pacedBlocks.removeAll()
+            state.pacedDrainQueued = false
+            return (blocks, state.queue == nil)
+        }
         if moved {
             blocks.forEach { MainPacer.shared.async($0) }
             return
@@ -128,21 +120,29 @@ public final class WidgetExecutor {
         if let queue = current {
             enqueue(queue, block) { self.async($0) }
         } else {
-            DispatchQueue.main.async(execute: block)
+            let block = Handoff(value: block)
+            DispatchQueue.main.async { block.value() }
         }
     }
 
     public func after(_ seconds: TimeInterval, _ block: @escaping () -> Void) {
         if let queue = current {
+            let block = Handoff(value: block)
             queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
-                self?.async(block)
+                self?.async(block.value)
             }
         } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: block)
+            let block = Handoff(value: block)
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { block.value() }
         }
     }
 
-    public static var stayOffMain: Bool = {
+    public static var stayOffMain: Bool {
+        get { stayOffMainSetting.load(ordering: .sequentiallyConsistent) }
+        set { stayOffMainSetting.store(newValue, ordering: .sequentiallyConsistent) }
+    }
+
+    private static let stayOffMainSetting = Atomic<Bool>({
         if let value = ProcessInfo.processInfo.environment["TW_STAY_OFFMAIN"] {
             return value != "0"
         }
@@ -150,26 +150,25 @@ public final class WidgetExecutor {
             return UserDefaults.standard.bool(forKey: "TwidgetOffMain")
         }
         return true
-    }()
+    }())
 
     public func moveToMain(_ completion: @escaping () -> Void) {
+        let handed = Handoff(value: completion)
         if WidgetExecutor.stayOffMain, current != nil {
-            DispatchQueue.main.async(execute: completion)
+            DispatchQueue.main.async { handed.value() }
             return
         }
         guard let queue = current else {
             if Thread.isMainThread {
                 completion()
             } else {
-                DispatchQueue.main.async(execute: completion)
+                DispatchQueue.main.async { handed.value() }
             }
             return
         }
         queue.async {
-            self.lock.lock()
-            self.queue = nil
-            self.lock.unlock()
-            DispatchQueue.main.async(execute: completion)
+            self.state.withLock { $0.queue = nil }
+            DispatchQueue.main.async { handed.value() }
         }
     }
 }

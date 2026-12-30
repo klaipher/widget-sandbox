@@ -254,7 +254,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
 
     // MARK: navigation — only the initial document load is allowed
 
-    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
         if !documentLoaded, navigationAction.targetFrame?.isMainFrame == true, url == documentURL {
             documentLoaded = true
@@ -265,7 +265,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         decisionHandler(.cancel)
     }
 
-    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
         decisionHandler(navigationResponse.response.url == documentURL ? .allow : .cancel)
     }
 
@@ -286,12 +286,12 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
         onDiag?("navigation-blocked", "window.open")
         return nil
     }
-    public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) { completionHandler() }
-    public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) { completionHandler(false) }
-    public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) { completionHandler(nil) }
+    public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable () -> Void) { completionHandler() }
+    public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (Bool) -> Void) { completionHandler(false) }
+    public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable (String?) -> Void) { completionHandler(nil) }
     #if os(macOS)
     /// `<input type=file>` on macOS would open an NSOpenPanel; the widget gets no files from the disk.
-    public func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+    public func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
         onDiag?("renderer", "file panel refused")
         completionHandler(nil)
     }
@@ -317,7 +317,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
 
     static func makeNonce() -> String {
         var bytes = [UInt8](repeating: 0, count: 18)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        _ = unsafe SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         return Data(bytes).base64EncodedString().replacingOccurrences(of: "[+/=]", with: "x", options: .regularExpression)
     }
 
@@ -381,7 +381,7 @@ public final class RendererWebView: NSObject, WKNavigationDelegate, WKUIDelegate
             case "\u{2029}": out += "\\u2029"
             case "<": out += "\\x3c"
             default:
-                if scalar.value < 0x20 { out += String(format: "\\u%04x", scalar.value) } else { out.unicodeScalars.append(scalar) }
+                if scalar.value < 0x20 { unsafe out += String(format: "\\u%04x", scalar.value) } else { out.unicodeScalars.append(scalar) }
             }
         }
         return out + "\""

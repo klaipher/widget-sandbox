@@ -6,7 +6,7 @@
 
 import Foundation
 
-public struct BundleStamp: Equatable, CustomStringConvertible {
+public struct BundleStamp: Equatable, CustomStringConvertible, Sendable {
     public let version: String
     public let protocolVersion: Int
     public let profileVersion: Int

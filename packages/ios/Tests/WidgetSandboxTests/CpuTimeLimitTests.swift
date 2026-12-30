@@ -5,7 +5,7 @@ final class CpuTimeLimitTests: QuickJSTestCase {
     private func run(_ html: String, cpuLimitMs: Double, contention: Bool, timeout: TimeInterval = 20) -> WidgetDiagnostics {
         var options = WidgetHost.Options()
         options.cpuLimitMs = cpuLimitMs
-        let stop = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
+        nonisolated(unsafe) let stop = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
         stop.pointee = false
         defer { stop.deallocate() }
         let group = DispatchGroup()

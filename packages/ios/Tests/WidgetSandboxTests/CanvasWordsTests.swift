@@ -72,7 +72,8 @@ final class CanvasWordsTests: QuickJSTestCase {
     }
 
     func testAPayloadIsSplicedOncePerBatch() {
-        let batch = [0.0, 0, 0, 0, 1, 1].withUnsafeBufferPointer { CanvasWords.batch(words: $0, strings: "a") }!
+        let words = [0.0, 0, 0, 0, 1, 1]
+        let batch = CanvasWords.batch(words: words.span, strings: "a")!
         let json = "[{\"op\":\"canvas\",\"id\":5,\"bin\":0},{\"op\":\"canvas\",\"id\":6,\"bin\":0}]"
         let spliced = CanvasWords.splice(json, [0: batch])
         XCTAssertTrue(spliced.hasPrefix("[{\"op\":\"canvas\",\"id\":5,\"cmds\":"), spliced)
@@ -82,7 +83,7 @@ final class CanvasWordsTests: QuickJSTestCase {
 
     func testBatchDecoderRejectsMalformedWords() {
         func batch(_ words: [Double], _ strings: String) -> Bool {
-            words.withUnsafeBufferPointer { CanvasWords.batch(words: $0, strings: strings) != nil }
+            CanvasWords.batch(words: words.span, strings: strings) != nil
         }
         XCTAssertTrue(batch([0, 0, 0, 0, 1, 1], "a"))
         XCTAssertFalse(batch([0, 0, 0, 0, 2, 1], "a"), "lengths must cover the joined string")
@@ -111,7 +112,7 @@ final class CanvasWordsFuzzTests: QuickJSTestCase {
             for _ in 0..<Int(next() % 4) {
                 joined += alphabet[Int(next() % UInt64(alphabet.count))]
             }
-            let batch = words.withUnsafeBufferPointer { CanvasWords.batch(words: $0, strings: joined) }
+            let batch = CanvasWords.batch(words: words.span, strings: joined)
             if let batch = batch {
                 _ = CanvasWords.envelope(batch)
                 XCTAssertLessThanOrEqual(batch.strings.reduce(0) { $0 + $1.utf16.count }, joined.utf16.count)

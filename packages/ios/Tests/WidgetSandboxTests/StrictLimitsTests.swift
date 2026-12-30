@@ -32,7 +32,7 @@ final class StrictLimitsTests: QuickJSTestCase {
     private func rules(_ n: Int, from: Int = 0) -> String { (0..<n).map { ".r\(from + $0){color:red}" }.joined() }
     private func keyframes(_ n: Int) -> String { (0..<n).map { "@keyframes k\($0){from{opacity:0}50%{opacity:.5}to{opacity:1}}" }.joined() }
 
-    private static let canvas: [[String: Any]] = [["op": "el", "id": 9, "tag": "canvas"], ["op": "ins", "parent": 3, "id": 9, "before": NSNull()]]
+    private nonisolated(unsafe) static let canvas: [[String: Any]] = [["op": "el", "id": 9, "tag": "canvas"], ["op": "ins", "parent": 3, "id": 9, "before": NSNull()]]
 
     /// `n` fillRect commands as one canvas word payload.
     private func fillRects(_ n: Int) -> WidgetCanvasBatch {
@@ -615,7 +615,8 @@ final class StrictLimitsTests: QuickJSTestCase {
         var frames = 0
         var died: String?
         func engineRequestsFrame(_ engine: SandboxEngine) {
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.016) { [weak engine] in engine?.frame(time: CACurrentMediaTime() * 1000) }
+            nonisolated(unsafe) weak let later = engine
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.016) { later?.frame(time: CACurrentMediaTime() * 1000) }
         }
         func engine(_ engine: SandboxEngine, ops json: String) {}
         func engine(_ engine: SandboxEngine, query json: String) -> (json: String, binary: Data?) { ("{}", nil) }

@@ -30,10 +30,11 @@ enum ElementBatchFastPath {
         """)
 
     static func accept(_ json: String, typed: Bool = false) -> Plan? {
-        json.utf8.withContiguousStorageIfAvailable { accept(bytes: $0, typed: typed) } ?? nil
+        guard json.isContiguousUTF8 else { return nil }
+        return accept(bytes: json.utf8.span, typed: typed)
     }
 
-    static func accept(bytes b: UnsafeBufferPointer<UInt8>, typed: Bool = false) -> Plan? {
+    static func accept(bytes b: Span<UInt8>, typed: Bool = false) -> Plan? {
         if b.count > CanvasBatchFastPath.maxBatchBytes { return nil }
         var s = CanvasBatchFastPath.Scanner(b: b)
         var out: [UInt8] = []
@@ -53,12 +54,12 @@ enum ElementBatchFastPath {
             if s.literal("{\"op\":\"canvas\",") {
                 s.i = start
                 guard let id = s.canvasOp() else { return nil }
-                out.append(contentsOf: b[start..<s.i])
+                out.append(b.extracting(start..<s.i))
                 if typed {
                     #if DEBUG
                     WidgetParseProbe.hit("ElementBatchFastPath.canvasFields")
                     #endif
-                    guard let fields = (try? JSONSerialization.jsonObject(with: Data(b[start..<s.i]))) as? [String: Any] else { return nil }
+                    guard let fields = (try? JSONSerialization.jsonObject(with: Data(b.extracting(start..<s.i).array))) as? [String: Any] else { return nil }
                     typedOps.append(WidgetOp(fields))
                 }
                 if !canvasIds.contains(id) {
@@ -66,7 +67,7 @@ enum ElementBatchFastPath {
                     canvasIds.append(id)
                 }
             } else if s.literal("{\"op\":\"style\",\"id\":") {
-                guard let id = s.nodeId(), s.literal(",\"name\":"), let name = s.plainString(), styleNames.contains(name),
+                guard let id = s.nodeId(), s.literal(",\"name\":"), let name = s.plainString(), styleNames.contains(b.extracting(name)),
                       s.literal(",\"value\":"), let value = s.plainString(), value.count <= maxValueBytes else { return nil }
                 var important = false
                 if s.literal(",\"important\":") {
@@ -76,11 +77,11 @@ enum ElementBatchFastPath {
                 append(&out, "{\"op\":\"style\",\"id\":")
                 out.append(contentsOf: String(id).utf8)
                 append(&out, ",\"name\":\"")
-                out.append(contentsOf: name)
+                out.append(b.extracting(name))
                 append(&out, "\",\"value\":\"")
                 let valueStart = out.count
-                if !value.isEmpty, !CSSValueCanon.append(value, to: &out) { return nil }
-                if typed { typedOps.append(WidgetOp(style: id, name: String(decoding: name, as: UTF8.self), value: String(decoding: out[valueStart...], as: UTF8.self), important: important)) }
+                if !value.isEmpty, !CSSValueCanon.append(b.extracting(value), to: &out) { return nil }
+                if typed { typedOps.append(WidgetOp(style: id, name: s.string(name), value: String(decoding: out[valueStart...], as: UTF8.self), important: important)) }
                 append(&out, important ? "\",\"important\":true}" : "\",\"important\":false}")
                 if seenElements.insert(id).inserted {
                     if elementIds.count == maxElementIds { return nil }
@@ -88,8 +89,8 @@ enum ElementBatchFastPath {
                 }
             } else if s.literal("{\"op\":\"attr\",\"id\":") {
                 guard let id = s.nodeId(), s.literal(",\"name\":\"class\",\"value\":"), let value = s.plainString(), value.count <= maxValueBytes, s.eat(UInt8(ascii: "}")) else { return nil }
-                out.append(contentsOf: b[start..<s.i])
-                if typed { typedOps.append(WidgetOp(attribute: id, name: "class", value: String(decoding: value, as: UTF8.self))) }
+                out.append(b.extracting(start..<s.i))
+                if typed { typedOps.append(WidgetOp(attribute: id, name: "class", value: s.string(value))) }
                 if seenElements.insert(id).inserted {
                     if elementIds.count == maxElementIds { return nil }
                     elementIds.append(id)
@@ -104,7 +105,7 @@ enum ElementBatchFastPath {
     }
 
     @inline(__always) private static func append(_ out: inout [UInt8], _ s: StaticString) {
-        out.append(contentsOf: UnsafeBufferPointer(start: s.utf8Start, count: s.utf8CodeUnitCount))
+        unsafe out.append(contentsOf: UnsafeBufferPointer(start: s.utf8Start, count: s.utf8CodeUnitCount))
     }
 }
 
@@ -127,7 +128,7 @@ enum CSSValueCanon {
         px em rem ch ex pt pc cm mm in q vw svw lvw dvw vi svi lvi dvi vmin svmin lvmin dvmin vmax svmax lvmax dvmax deg rad grad turn s ms fr
         """.split(separator: " ").map { Array($0.utf8) }
 
-    @inline(__always) private static func isUnit(_ b: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> Bool {
+    @inline(__always) private static func isUnit(_ b: Span<UInt8>, _ start: Int, _ end: Int) -> Bool {
         let n = end - start
         return units.contains { u in u.count == n && (0..<n).allSatisfy { b[start + $0] | 0x20 == u[$0] } }
     }
@@ -156,14 +157,13 @@ enum CSSValueCanon {
     @inline(__always) private static func isDigit(_ c: UInt8) -> Bool { c >= 0x30 && c <= 0x39 }
     @inline(__always) private static func isLetter(_ c: UInt8) -> Bool { (c | 0x20) >= 0x61 && (c | 0x20) <= 0x7a }
     @inline(__always) private static func isName(_ c: UInt8) -> Bool { isLetter(c) || isDigit(c) || c == 0x5f || c == 0x2d }
-    @inline(__always) private static func ends(_ b: UnsafeBufferPointer<UInt8>, _ i: Int, _ end: Int) -> Bool {
+    @inline(__always) private static func ends(_ b: Span<UInt8>, _ i: Int, _ end: Int) -> Bool {
         i == end || b[i] == 0x20 || b[i] == 0x2c || b[i] == 0x29 || b[i] == 0x2f
     }
 
-    static func append(_ value: Slice<UnsafeBufferPointer<UInt8>>, to out: inout [UInt8]) -> Bool {
-        let b = value.base
-        var i = value.startIndex
-        let end = value.endIndex
+    static func append(_ b: Span<UInt8>, to out: inout [UInt8]) -> Bool {
+        var i = 0
+        let end = b.count
         var previous = 0
         var depth = 0
         var tokens = 0
@@ -201,7 +201,7 @@ enum CSSValueCanon {
                     i += 1
                     while i < end, isName(b[i]) { i += 1 }
                     if i < end, b[i] == 0x28 {
-                        guard depth < maxDepth, functions.contains(b[start..<i]) else { return false }
+                        guard depth < maxDepth, functions.contains(b.extracting(start..<i)) else { return false }
                         i += 1
                         depth += 1
                         type = function
@@ -222,13 +222,13 @@ enum CSSValueCanon {
                 space = safePairs.contains((previous & 65534) << 16 | code)
             }
             if space { out.append(0x20) }
-            out.append(contentsOf: b[start..<i])
+            out.append(b.extracting(start..<i))
             previous = code | (space ? 1 : 0)
         }
         return depth == 0 && tokens > 0
     }
 
-    private static func numeric(_ b: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> (Int, Int)? {
+    private static func numeric(_ b: Span<UInt8>, _ start: Int, _ end: Int) -> (Int, Int)? {
         var j = start
         if b[j] == 0x2d { j += 1 }
         let integer = j
@@ -273,11 +273,11 @@ struct MixedStyleBatch {
     private let patches: [Patch]
 
     init?(_ json: String, nonce: UInt64) {
-        guard let made = (json.utf8.withContiguousStorageIfAvailable { Self.make($0, nonce: nonce) } ?? nil) else { return nil }
+        guard json.isContiguousUTF8, let made = Self.make(json.utf8.span, nonce: nonce) else { return nil }
         (blanked, diagnostics, marker, patches) = made
     }
 
-    private static func make(_ b: UnsafeBufferPointer<UInt8>, nonce: UInt64) -> (String, [String: String], [UInt8], [Patch])? {
+    private static func make(_ b: Span<UInt8>, nonce: UInt64) -> (String, [String: String], [UInt8], [Patch])? {
         if b.count > CanvasBatchFastPath.maxBatchBytes || !containsStyleOp(b) { return nil }
         let marker = Array("tw\(String(nonce, radix: 16))x".utf8)
         var s = CanvasBatchFastPath.Scanner(b: b)
@@ -297,21 +297,21 @@ struct MixedStyleBatch {
             let start = s.i
             if let style = s.strictStyleOp(), !style.value.isEmpty, s.atElementEnd() {
                 var canonical: [UInt8] = []
-                if CSSValueCanon.append(style.value, to: &canonical) {
+                if CSSValueCanon.append(b.extracting(style.value), to: &canonical) {
                     let tag = marker + Array(String(patches.count).utf8)
-                    out.append(contentsOf: b[copied..<style.nameStart])
+                    out.append(b.extracting(copied..<style.nameStart))
                     out.append(contentsOf: tag)
-                    out.append(contentsOf: b[style.nameEnd..<style.valueStart])
-                    out.append(contentsOf: b[style.valueEnd..<s.i])
+                    out.append(b.extracting(style.nameEnd..<style.valueStart))
+                    out.append(b.extracting(style.valueEnd..<s.i))
                     copied = s.i
-                    var blankedOp = Array(b[start..<style.nameStart])
+                    var blankedOp = b.extracting(start..<style.nameStart).array
                     blankedOp += tag
-                    blankedOp += b[style.nameEnd..<style.valueStart]
-                    blankedOp += b[style.valueEnd..<s.i]
-                    let original = b[start..<s.i]
-                    let shown = original.count > 160 ? String(decoding: original.prefix(160), as: UTF8.self) + "\u{2026}" : String(decoding: original, as: UTF8.self)
+                    blankedOp.append(b.extracting(style.nameEnd..<style.valueStart))
+                    blankedOp.append(b.extracting(style.valueEnd..<s.i))
+                    let original = start..<s.i
+                    let shown = original.count > 160 ? String(utf8: b.extracting(start..<start + 160)) + "\u{2026}" : String(utf8: b.extracting(original))
                     diagnostics["rejected op " + String(decoding: blankedOp, as: UTF8.self)] = "rejected op " + shown
-                    patches.append(Patch(name: Array(b[style.nameStart..<style.nameEnd]), value: canonical))
+                    patches.append(Patch(name: b.extracting(style.nameStart..<style.nameEnd).array, value: canonical))
                 }
             } else {
                 s.i = start
@@ -322,21 +322,22 @@ struct MixedStyleBatch {
         guard s.eat(UInt8(ascii: "]")) else { return nil }
         s.skipSpace()
         guard s.i == b.count, patches.count >= minimumPatches else { return nil }
-        out.append(contentsOf: b[copied..<b.count])
+        out.append(b.extracting(copied..<b.count))
         return (String(decoding: out, as: UTF8.self), diagnostics, marker, patches)
     }
 
-    private static func containsStyleOp(_ b: UnsafeBufferPointer<UInt8>) -> Bool {
-        let needle: StaticString = "{\"op\":\"style\",\"id\":"
-        guard let base = b.baseAddress else { return false }
-        return memmem(base, b.count, needle.utf8Start, needle.utf8CodeUnitCount) != nil
+    private static let styleOpNeedle = Array("{\"op\":\"style\",\"id\":".utf8)
+
+    private static func containsStyleOp(_ b: Span<UInt8>) -> Bool {
+        b.index(of: styleOpNeedle.span, from: 0) != nil
     }
 
     func patch(_ output: String) -> String? {
-        output.utf8.withContiguousStorageIfAvailable { patch(bytes: $0) } ?? nil
+        guard output.isContiguousUTF8 else { return nil }
+        return patch(bytes: output.utf8.span)
     }
 
-    private func patch(bytes o: UnsafeBufferPointer<UInt8>) -> String? {
+    private func patch(bytes o: Span<UInt8>) -> String? {
         let prefix = Array("\"name\":\"".utf8) + marker
         let blank = Array("\",\"value\":\"\"".utf8)
         var used = [Bool](repeating: false, count: patches.count)
@@ -345,15 +346,14 @@ struct MixedStyleBatch {
         var copied = 0
         var i = 0
         while i + prefix.count <= o.count {
-            guard o[i] == prefix[0], prefix.withUnsafeBufferPointer({ memcmp($0.baseAddress!, o.baseAddress! + i, prefix.count) == 0 }) else { i += 1; continue }
+            guard o[i] == prefix[0], o.matches(prefix.span, at: i) else { i += 1; continue }
             var j = i + prefix.count
             var k = 0
             let digits = j
             while j < o.count, o[j] >= 0x30, o[j] <= 0x39, j - digits < 7 { k = k * 10 + Int(o[j] - 0x30); j += 1 }
-            guard j > digits, k < patches.count, !used[k], j + blank.count <= o.count,
-                  blank.withUnsafeBufferPointer({ memcmp($0.baseAddress!, o.baseAddress! + j, blank.count) == 0 }) else { return nil }
+            guard j > digits, k < patches.count, !used[k], o.matches(blank.span, at: j) else { return nil }
             used[k] = true
-            out.append(contentsOf: o[copied..<i])
+            out.append(o.extracting(copied..<i))
             out.append(contentsOf: "\"name\":\"".utf8)
             out.append(contentsOf: patches[k].name)
             out.append(contentsOf: "\",\"value\":\"".utf8)
@@ -362,7 +362,7 @@ struct MixedStyleBatch {
             i = j + blank.count
             copied = i
         }
-        out.append(contentsOf: o[copied..<o.count])
+        out.append(o.extracting(copied..<o.count))
         return String(decoding: out, as: UTF8.self)
     }
 }
@@ -373,13 +373,13 @@ extension CanvasBatchFastPath.Scanner {
         var nameEnd: Int
         var valueStart: Int
         var valueEnd: Int
-        var value: Slice<UnsafeBufferPointer<UInt8>>
+        var value: Range<Int>
     }
 
     mutating func strictStyleOp() -> StyleOp? {
         guard literal("{\"op\":\"style\",\"id\":"), nodeId() != nil, literal(",\"name\":") else { return nil }
         let nameStart = i + 1
-        guard let name = plainString(), ElementBatchFastPath.styleNames.contains(name) else { return nil }
+        guard let name = plainString(), ElementBatchFastPath.styleNames.contains(b.extracting(name)) else { return nil }
         let nameEnd = i - 1
         guard literal(",\"value\":") else { return nil }
         let valueStart = i + 1

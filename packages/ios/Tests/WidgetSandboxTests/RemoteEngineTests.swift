@@ -507,7 +507,7 @@ final class RemoteEngineTests: QuickJSTestCase {
     }
 
     private final class LoopbackProbe: Renderer {
-        let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+        let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
         var onMessage: ((String) -> Void)?
         var onDiag: ((String, String) -> Void)?
         var log = ""

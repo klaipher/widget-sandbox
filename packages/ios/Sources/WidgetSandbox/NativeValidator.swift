@@ -367,19 +367,17 @@ final class NativeValidator {
     }
 
     private static func isASCIICaseless(_ name: String, _ lower: StaticString) -> Bool {
-        var name = name
-        return name.withUTF8 { b in
+        return name.withSpan { b in
             guard b.count == lower.utf8CodeUnitCount else { return false }
-            let p = lower.utf8Start
-            for k in 0..<b.count where (b[k] >= 0x41 && b[k] <= 0x5a ? b[k] | 0x20 : b[k]) != p[k] { return false }
+            let p = unsafe lower.utf8Start
+            for k in 0..<b.count where unsafe (b[k] >= 0x41 && b[k] <= 0x5a ? b[k] | 0x20 : b[k]) != p[k] { return false }
             return true
         }
     }
 
     /// `/^[\t\n\f\r ]*\+?(\d+)/` and `Number` of its digits, or nil when the value has none there (the default size).
     static func canvasDimension(_ value: String) -> Double? {
-        var value = value
-        return value.withUTF8 { b -> Double? in
+        return value.withSpan { b -> Double? in
             var i = 0
             while i < b.count, b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0c || b[i] == 0x0d || b[i] == 0x20 { i += 1 }
             if i < b.count, b[i] == 0x2b { i += 1 }
@@ -387,7 +385,7 @@ final class NativeValidator {
             while i < b.count, b[i] >= 0x30, b[i] <= 0x39 { i += 1 }
             guard i > start else { return nil }
             // strtod rounds as `Number` does, and overflows to infinity as it does
-            return Double(String(decoding: UnsafeBufferPointer(rebasing: b[start..<i]), as: UTF8.self))
+            return Double(String(utf8: b.extracting(start..<i)))
         }
     }
 
@@ -783,26 +781,23 @@ final class NativeValidator {
     }
 
     private static func isTagName(_ s: String) -> Bool {
-        var s = s
-        return s.withUTF8 { b in
-            guard let first = b.first, isLetter(first) else { return false }
-            for c in b.dropFirst() where !(isWord(c) || c == 0x2e || c == 0x2d) { return false }
+        return s.withSpan { b in
+            guard b.count > 0, isLetter(b[0]) else { return false }
+            for k in 1..<b.count where !(isWord(b[k]) || b[k] == 0x2e || b[k] == 0x2d) { return false }
             return true
         }
     }
 
     private static func isAttrName(_ s: String) -> Bool {
-        var s = s
-        return s.withUTF8 { b in
-            guard let first = b.first, isLetter(first) || first == 0x5f else { return false }
-            for c in b.dropFirst() where !(isWord(c) || c == 0x2e || c == 0x3a || c == 0x2d) { return false }
+        return s.withSpan { b in
+            guard b.count > 0, isLetter(b[0]) || b[0] == 0x5f else { return false }
+            for k in 1..<b.count where !(isWord(b[k]) || b[k] == 0x2e || b[k] == 0x3a || b[k] == 0x2d) { return false }
             return true
         }
     }
 
     private static func isStyleName(_ s: String) -> Bool {
-        var s = s
-        return s.withUTF8 { b in
+        return s.withSpan { b in
             var i = 0
             while i < 2, i < b.count, b[i] == 0x2d { i += 1 }
             guard i < b.count, isLetter(b[i]) || b[i] == 0x5f else { return false }
@@ -819,8 +814,7 @@ final class NativeValidator {
     @inline(__always) private static func isWord(_ c: UInt8) -> Bool { isLetter(c) || (c >= 0x30 && c <= 0x39) || c == 0x5f }
 
     private static func asciiLower(_ s: String) -> String {
-        var s = s
-        let needs = s.withUTF8 { b in b.contains { $0 >= 0x41 && $0 <= 0x5a } }
+        let needs = s.withSpan { b in b.withUnsafeBufferPointer { unsafe $0.contains { $0 >= 0x41 && $0 <= 0x5a } } }
         return needs ? s.lowercased() : s
     }
 
@@ -1116,8 +1110,7 @@ final class NativeValidator {
     }
 
     private static func mentionsURL(_ value: String) -> Bool {
-        var value = value
-        return value.withUTF8 { b in
+        return value.withSpan { b in
             guard b.count >= 3 else { return false }
             for i in 0...(b.count - 3) {
                 let c0 = b[i] | 0x20, c1 = b[i + 1] | 0x20, c2 = b[i + 2] | 0x20
@@ -1219,13 +1212,9 @@ final class NativeValidator {
 
     private func styleValue(_ name: String, _ value: String) -> String {
         if value.isEmpty { return "" }
-        var name = name
-        if value.utf8.count <= ElementBatchFastPath.maxValueBytes, name.withUTF8({ ElementBatchFastPath.styleNames.contains($0[...]) }) {
+        if value.utf8.count <= ElementBatchFastPath.maxValueBytes, name.withSpan({ ElementBatchFastPath.styleNames.contains($0) }) {
             var bytes: [UInt8] = []
-            var copy = value
-            let ok = copy.withUTF8 { b -> Bool in
-                CSSValueCanon.append(b[...], to: &bytes)
-            }
+            let ok = value.withSpan { CSSValueCanon.append($0, to: &bytes) }
             if ok { return String(decoding: bytes, as: UTF8.self) }
         }
         if let cached = styleCache[name]?[value] { return cached }
@@ -1483,17 +1472,13 @@ extension URLPolicy {
 
     /// The last data: image checked, and the answer: elements in a row often show one image (a list's icon). Validators
     /// on several threads share it, as the bundle's module shares its own.
-    private static let lastImageLock = NSLock()
-    private static var lastImage: (url: String, checked: String?)?
+    private static let lastImage = Guarded<(url: String, checked: String?)?>(nil)
 
     /// `checkUrl`'s data: image branch, past the type check: the URL, the broken image, or nil (refused).
     static func checkedImage(_ url: String) -> String? {
-        lastImageLock.lock()
-        if let last = lastImage, sameCodeUnits(last.url, url) {
-            lastImageLock.unlock()
+        if let last = lastImage.withLock({ $0 }), sameCodeUnits(last.url, url) {
             return last.checked
         }
-        lastImageLock.unlock()
         let checked: String?
         if let size = dataImageSize(url) {
             let (pixels, overflow) = size.width.multipliedReportingOverflow(by: size.height)
@@ -1501,17 +1486,14 @@ extension URLPolicy {
         } else {
             checked = brokenImage
         }
-        lastImageLock.lock()
-        lastImage = (url, checked)
-        lastImageLock.unlock()
+        lastImage.withLock { $0 = (url, checked) }
         return checked
     }
 
     /// The same characters, as the bundle's `===` compares them: Swift's `==` takes canonically equivalent strings for
     /// equal, whose bytes (and so whose images) differ.
     private static func sameCodeUnits(_ a: String, _ b: String) -> Bool {
-        var a = a, b = b
-        return a.withUTF8 { x in b.withUTF8 { y in x.count == y.count && (x.isEmpty || memcmp(x.baseAddress!, y.baseAddress!, x.count) == 0) } }
+        return a.withSpan { x in b.withSpan { y in x.count == y.count && x.matches(y, at: 0) } }
     }
 
     /// The size a decoder would give a data: image, by its signature, or nil for none of the profile's formats — BMP,

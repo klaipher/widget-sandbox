@@ -5,6 +5,7 @@ import XCTest
 /// parallel boot and validation off the main thread — end to end on the
 /// real stack, like WidgetHostTests.
 final class PoolsTests: QuickJSTestCase {
+    @MainActor
     private func wait(_ seconds: Double, until done: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while Date() < deadline, !done() { try await Task.sleep(nanoseconds: 50_000_000) }

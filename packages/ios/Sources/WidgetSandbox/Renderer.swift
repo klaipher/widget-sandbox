@@ -85,7 +85,9 @@ public enum WidgetPaintLimit: String, CaseIterable {
 /// Builds a renderer for one widget: the shared resources, the chat theme and the width in CSS px (= points).
 public typealias RendererFactory = (_ resources: SandboxResources, _ theme: String, _ width: CGFloat) -> Renderer
 
-extension RendererWebView: Renderer {
+// All of `Renderer` is main thread (this file's header), which the protocol cannot say: a renderer of another process runs on
+// its host's executor.
+extension RendererWebView: @preconcurrency Renderer {
     public var view: PlatformView { webView }
 
     public func evaluate(_ script: String, completion: @escaping (String?) -> Void) {

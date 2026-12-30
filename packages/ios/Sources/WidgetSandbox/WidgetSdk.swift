@@ -242,7 +242,7 @@ public enum WidgetHaptic: Equatable {
 /// docs/sdk-v1.md §2.12 and §5.6): `top` (the default: the bubble grows and shrinks downward, the content below moves)
 /// or `bottom` (it grows and shrinks upward, its bottom stays, the content above moves). Not an action: the host keeps
 /// the widget's latest one next to the height (`WidgetDiagnostics.resizeAnchor`).
-public enum WidgetResizeAnchor: String, Equatable {
+public enum WidgetResizeAnchor: String, Equatable, Sendable {
     case top, bottom
 }
 
@@ -562,7 +562,7 @@ public enum WidgetRequestFailure: Error, Equatable {
 /// GesturePolicy.swift): `none` claims horizontal drags and holds, `pan-y` horizontal drags, `auto` and `pan-x`
 /// nothing. Taps and double taps over the widget are always its own, vertical drags always the chat's (v0.1.3).
 /// A client's recognizers feed it to a GestureArbiter.
-public struct WidgetGestureClaim: Equatable {
+public struct WidgetGestureClaim: Equatable, Sendable {
     /// Horizontal drags (no swipe-to-reply or back).
     public var x: Bool
     /// Always false since v0.1.3: vertical drags are the chat's (the list scrolls), and the arbiter ignores it.

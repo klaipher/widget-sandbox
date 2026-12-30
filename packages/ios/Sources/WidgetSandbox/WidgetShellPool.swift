@@ -10,7 +10,7 @@ import AppKit
 /// Renderer views made ahead on the main thread, so a widget prepared on a
 /// background queue never creates a view there. A shell is an empty renderer
 /// (no document, no script) inside its container; it is used once.
-public final class WidgetShellPool {
+public final class WidgetShellPool: Sendable {
     public static let shared = WidgetShellPool()
 
     public struct Shell {
@@ -18,34 +18,50 @@ public final class WidgetShellPool {
         let renderer: Renderer
     }
 
+    private struct State {
+        var factory: ((CGFloat) -> Renderer)?
+        var targetSize = 6
+        var made = 0, taken = 0, misses = 0
+        var shells: [CGFloat: [Shell]] = [:]
+        var wantedWidth: CGFloat?
+        var refillScheduled = false
+    }
+    private let state = Guarded(State())
+
     /// Builds the empty renderer for a shell (main thread); nil disables the pool.
-    public var factory: ((CGFloat) -> Renderer)?
-    public var targetSize = 6
-    public private(set) var made = 0, taken = 0, misses = 0
-    private let lock = NSLock()
-    private var shells: [CGFloat: [Shell]] = [:]
-    private var wantedWidth: CGFloat?
-    private var refillScheduled = false
+    public var factory: ((CGFloat) -> Renderer)? {
+        get { state.withLock { $0.factory } }
+        set { state.withLock { $0.factory = newValue } }
+    }
+    public var targetSize: Int {
+        get { state.withLock { $0.targetSize } }
+        set { state.withLock { $0.targetSize = newValue } }
+    }
+    public var made: Int { state.withLock { $0.made } }
+    var taken: Int { state.withLock { $0.taken } }
+    var misses: Int { state.withLock { $0.misses } }
 
     static func makeContainer(_ renderer: Renderer, width: CGFloat) -> WidgetContainerView {
-        let container = WidgetContainerView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
-        renderer.view.frame = container.bounds
-        #if canImport(UIKit)
-        renderer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.clipsToBounds = true
-        #else
-        renderer.view.autoresizingMask = [.width, .height]
-        container.wantsLayer = true
-        container.layer?.masksToBounds = true
-        #endif
-        container.addSubview(renderer.view)
-        return container
+        // Views are made on the main thread only, which `assumeIsolated` checks.
+        nonisolated(unsafe) let renderer = renderer
+        return MainActor.assumeIsolated {
+            let container = WidgetContainerView(frame: CGRect(x: 0, y: 0, width: width, height: 300))
+            unsafe renderer.view.frame = container.bounds
+            #if canImport(UIKit)
+            renderer.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.clipsToBounds = true
+            #else
+            unsafe renderer.view.autoresizingMask = [.width, .height]
+            container.wantsLayer = true
+            container.layer?.masksToBounds = true
+            #endif
+            unsafe container.addSubview(renderer.view)
+            return container
+        }
     }
 
     public var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return shells.values.reduce(0) { $0 + $1.count }
+        state.withLock { $0.shells.values.reduce(0) { $0 + $1.count } }
     }
 
     /// A shell of this width, waiting up to `wait` for the main thread to make one.
@@ -66,77 +82,71 @@ public final class WidgetShellPool {
         guard factory != nil else {
             return nil
         }
-        lock.lock()
-        let shell = shells[width]?.popLast()
-        if shell != nil {
-            taken += 1
-        } else {
-            misses += 1
+        let shell: Shell? = state.withLock { state in
+            let shell = state.shells[width]?.popLast()
+            if shell != nil {
+                state.taken += 1
+            } else {
+                state.misses += 1
+            }
+            state.wantedWidth = width
+            return shell
         }
-        wantedWidth = width
-        lock.unlock()
         scheduleRefill()
         return shell
     }
 
     public func available(width: CGFloat) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        wantedWidth = wantedWidth ?? width
-        return !(shells[width]?.isEmpty ?? true)
+        state.withLock { state in
+            state.wantedWidth = state.wantedWidth ?? width
+            return !(state.shells[width]?.isEmpty ?? true)
+        }
     }
 
     public func prewarm(width: CGFloat) {
-        lock.lock()
-        wantedWidth = width
-        lock.unlock()
+        state.withLock { $0.wantedWidth = width }
         scheduleRefill()
     }
 
     private func scheduleRefill() {
-        lock.lock()
-        if refillScheduled {
-            lock.unlock()
-            return
+        let schedule = state.withLock { state in
+            defer { state.refillScheduled = true }
+            return !state.refillScheduled
         }
-        refillScheduled = true
-        lock.unlock()
+        guard schedule else { return }
         DispatchQueue.main.async { [weak self] in
             self?.refillOne()
         }
     }
 
     private func refillOne() {
-        lock.lock()
-        refillScheduled = false
-        guard let width = wantedWidth, let factory = factory else {
-            lock.unlock()
-            return
+        let wanted: (width: CGFloat, factory: (CGFloat) -> Renderer, have: Int)? = state.withLock { state in
+            state.refillScheduled = false
+            guard let width = state.wantedWidth, let factory = state.factory else {
+                return nil
+            }
+            return (width, factory, state.shells[width]?.count ?? 0)
         }
-        let have = shells[width]?.count ?? 0
-        lock.unlock()
-        guard have < targetSize else {
+        guard let (width, factory, have) = wanted, have < targetSize else {
             return
         }
         let t0 = CACurrentMediaTime()
         let renderer = factory(width)
         let shell = Shell(container: WidgetShellPool.makeContainer(renderer, width: width), renderer: renderer)
         WidgetWarmup.mainThreadWork?("shell-create", (CACurrentMediaTime() - t0) * 1000)
-        lock.lock()
-        shells[width, default: []].append(shell)
-        made += 1
-        for key in shells.keys where key != width {
-            shells[key] = nil
+        state.withLock { state in
+            state.shells[width, default: []].append(shell)
+            state.made += 1
+            for key in state.shells.keys where key != width {
+                state.shells[key] = nil
+            }
         }
-        lock.unlock()
         if have + 1 < targetSize {
             scheduleRefill()
         }
     }
 
     public func drain() {
-        lock.lock()
-        shells.removeAll()
-        lock.unlock()
+        state.withLock { $0.shells.removeAll() }
     }
 }

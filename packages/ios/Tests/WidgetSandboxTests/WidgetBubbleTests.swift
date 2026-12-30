@@ -187,6 +187,7 @@ final class WidgetBubbleTests: QuickJSTestCase {
         XCTAssertEqual(changes, [true, false])
     }
 
+    @MainActor
     func testHostAdoptedAfterItsSlotTurnedVisibleIsVisibleAndGetsFrames() throws {
         let feed = WidgetFeed()
         var queued: [() -> Void] = []
@@ -261,8 +262,8 @@ final class WidgetBubbleTests: QuickJSTestCase {
     }
 }
 
-private final class FrameRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 40))
+private final class FrameRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 40)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
     private var time = 0.0
@@ -317,8 +318,8 @@ private final class OneSlotSpace: WidgetFeedSpace {
     func feedSlots(in rect: CGRect) -> [WidgetFeedSlot] { rect.intersects(self.rect) ? [slot] : [] }
 }
 
-private final class ScriptedSizeRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+private final class ScriptedSizeRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
     let early: Int

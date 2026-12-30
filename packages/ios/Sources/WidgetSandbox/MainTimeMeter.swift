@@ -31,12 +31,13 @@ public final class MainTimeMeter {
     public static let serviceLimit: Double = 0.15
 
     /// Called on the main thread when all widgets together pass the service breaker.
-    public static var onServiceTrip: (() -> Void)?
+    // The statics below are the main thread's: blocks are measured and recorded there only.
+    public nonisolated(unsafe) static var onServiceTrip: (() -> Void)?
 
-    private static var meters: [WeakMeter] = []
-    private static var keys: [String: (grace: CFTimeInterval, tripped: CFTimeInterval)] = [:]
-    private static var serviceSlots = [CFTimeInterval](repeating: 0, count: 100)
-    private static var serviceSlotIndex = [Int](repeating: Int.min, count: 100)
+    private nonisolated(unsafe) static var meters: [WeakMeter] = []
+    private nonisolated(unsafe) static var keys: [String: (grace: CFTimeInterval, tripped: CFTimeInterval)] = [:]
+    private nonisolated(unsafe) static var serviceSlots = [CFTimeInterval](repeating: 0, count: 100)
+    private nonisolated(unsafe) static var serviceSlotIndex = [Int](repeating: Int.min, count: 100)
 
     private final class WeakMeter {
         weak var meter: MainTimeMeter?
@@ -77,15 +78,15 @@ public final class MainTimeMeter {
 
     private func startGrace(now: CFTimeInterval, seconds: CFTimeInterval) {
         let start = now - seconds
-        if let key = key, let known = MainTimeMeter.keys[key], start - known.tripped < MainTimeMeter.graceMemory || start - known.grace < MainTimeMeter.graceMemory {
+        if let key = key, let known = unsafe MainTimeMeter.keys[key], start - known.tripped < MainTimeMeter.graceMemory || start - known.grace < MainTimeMeter.graceMemory {
             graceEnds = start
             return
         }
         graceEnds = start + MainTimeMeter.grace
         if let key = key {
-            MainTimeMeter.keys[key] = (start, MainTimeMeter.keys[key]?.tripped ?? -.infinity)
-            if MainTimeMeter.keys.count > 4096 {
-                MainTimeMeter.keys = MainTimeMeter.keys.filter { start - $0.value.grace < MainTimeMeter.graceMemory || start - $0.value.tripped < MainTimeMeter.graceMemory }
+            unsafe MainTimeMeter.keys[key] = unsafe (start, MainTimeMeter.keys[key]?.tripped ?? -.infinity)
+            if unsafe MainTimeMeter.keys.count > 4096 {
+                unsafe MainTimeMeter.keys = unsafe MainTimeMeter.keys.filter { start - $0.value.grace < MainTimeMeter.graceMemory || start - $0.value.tripped < MainTimeMeter.graceMemory }
             }
         }
     }
@@ -93,8 +94,8 @@ public final class MainTimeMeter {
     public func record(_ seconds: CFTimeInterval, now: CFTimeInterval) {
         if !registered {
             registered = true
-            MainTimeMeter.meters.removeAll { $0.meter == nil }
-            MainTimeMeter.meters.append(WeakMeter(self))
+            unsafe MainTimeMeter.meters.removeAll { $0.meter == nil }
+            unsafe MainTimeMeter.meters.append(WeakMeter(self))
         }
         let spent = max(0, seconds)
         if graceEnds == nil {
@@ -143,18 +144,19 @@ public final class MainTimeMeter {
         guard !tripped else { return }
         tripped = true
         if let key = key {
-            MainTimeMeter.keys[key] = (MainTimeMeter.keys[key]?.grace ?? -.infinity, now)
+            unsafe MainTimeMeter.keys[key] = unsafe (MainTimeMeter.keys[key]?.grace ?? -.infinity, now)
         }
         let action = onTrip
         onTrip = nil
-        DispatchQueue.main.async { action?() }
+        let handed = Handoff(value: action)
+        DispatchQueue.main.async { handed.value?() }
     }
 
     /// Trips every live meter (the service breaker's end of all widget connections).
     public static func tripAll() {
         let now = CACurrentMediaTime()
-        meters.removeAll { $0.meter == nil }
-        for weak in meters {
+        unsafe meters.removeAll { $0.meter == nil }
+        for weak in unsafe meters {
             weak.meter?.trip(now: now)
         }
     }
@@ -163,41 +165,42 @@ public final class MainTimeMeter {
     public static func serviceUsage(now: CFTimeInterval) -> CFTimeInterval {
         let current = Int((now / slot).rounded(.down))
         var total: CFTimeInterval = 0
-        for position in 0..<serviceSlots.count where serviceSlotIndex[position] > current - serviceSlots.count && serviceSlotIndex[position] <= current {
-            total += serviceSlots[position]
+        for position in unsafe 0..<serviceSlots.count where unsafe serviceSlotIndex[position] > current - serviceSlots.count && serviceSlotIndex[position] <= current {
+            unsafe total += serviceSlots[position]
         }
         return total
     }
 
-    private static var serviceTripped: CFTimeInterval = -.infinity
+    private nonisolated(unsafe) static var serviceTripped: CFTimeInterval = -.infinity
 
     private static func chargeService(_ seconds: CFTimeInterval, now: CFTimeInterval) {
         let index = Int((now / slot).rounded(.down))
-        let position = ((index % serviceSlots.count) + serviceSlots.count) % serviceSlots.count
-        if serviceSlotIndex[position] != index {
-            serviceSlotIndex[position] = index
-            serviceSlots[position] = 0
+        let position = unsafe ((index % serviceSlots.count) + serviceSlots.count) % serviceSlots.count
+        if unsafe serviceSlotIndex[position] != index {
+            unsafe serviceSlotIndex[position] = index
+            unsafe serviceSlots[position] = 0
         }
-        serviceSlots[position] += seconds
-        guard serviceUsage(now: now) > serviceWindow * serviceLimit, abs(now - serviceTripped) > serviceWindow else { return }
-        serviceTripped = now
-        for position in 0..<serviceSlots.count {
-            serviceSlots[position] = 0
+        unsafe serviceSlots[position] += seconds
+        guard serviceUsage(now: now) > serviceWindow * serviceLimit, unsafe abs(now - serviceTripped) > serviceWindow else { return }
+        unsafe serviceTripped = now
+        for position in unsafe 0..<serviceSlots.count {
+            unsafe serviceSlots[position] = 0
         }
-        let action = onServiceTrip
+        let action = unsafe onServiceTrip
+        let handed = Handoff(value: action)
         DispatchQueue.main.async {
             tripAll()
-            action?()
+            handed.value?()
         }
     }
 
     private static func checkGlobal(now: CFTimeInterval) {
-        meters.removeAll { $0.meter == nil }
+        unsafe meters.removeAll { $0.meter == nil }
         var one: CFTimeInterval = 0
         var two: CFTimeInterval = 0
         var heaviest: (meter: MainTimeMeter, time: CFTimeInterval)?
         var contributors = 0
-        for weak in meters {
+        for weak in unsafe meters {
             guard let meter = weak.meter, !meter.tripped else { continue }
             let last = meter.usage(over: 2, now: now).time
             let recent = meter.usage(over: 1, now: now).time

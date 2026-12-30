@@ -48,8 +48,8 @@ final class Widget3DChannelTests: QuickJSTestCase {
         }
     }
 
-    final class SurfaceRenderer: Renderer, SurfaceHostingRenderer {
-        let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+    final class SurfaceRenderer: Renderer, SurfaceHostingRenderer, @unchecked Sendable {
+        let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
         var onMessage: ((String) -> Void)?
         var onDiag: ((String, String) -> Void)?
         var surfaceLayer: ((String) -> CALayer?)?

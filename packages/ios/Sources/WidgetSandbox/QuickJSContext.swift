@@ -9,7 +9,7 @@
 import Foundation
 
 /// Which build of QuickJS runs a widget's code.
-public enum QuickJSBackend: String {
+public enum QuickJSBackend: String, Sendable {
     /// quickjs-ng compiled into the process, from the WidgetSandboxQuickJS target; fails closed where it is not registered.
     case native
     /// The same engine commit compiled to wasm and back to C, in a memory of its own: a memory bug in the engine
@@ -41,25 +41,34 @@ public enum QuickJSBackend: String {
     /// enforces its limits (`isNovaAvailable`), else `.native`. A client that wants another one sets it once at start,
     /// before the first host. A DEBUG build takes its first value from the environment (`WIDGET_SANDBOX_ENGINE=native`
     /// or `boxed`), which is how the test suite runs on the other engines.
-    public static var `default`: QuickJSBackend = {
+    public static var `default`: QuickJSBackend {
+        get { defaultSetting.withLock { $0 } }
+        set { defaultSetting.withLock { $0 = newValue } }
+    }
+
+    private static let defaultSetting = Guarded<QuickJSBackend>({
         #if DEBUG
         if let name = ProcessInfo.processInfo.environment["WIDGET_SANDBOX_ENGINE"], let backend = QuickJSBackend(rawValue: name) { return backend }
         #endif
         return isNovaAvailable ? .nova : .native
-    }()
+    }())
 
     /// The backend of the trusted validator (`TrustedValidator`): `.nova` where `isNovaAvailable`, else `.native`, unless
     /// a client sets it once at start. A DEBUG build takes its first value from `WIDGET_SANDBOX_VALIDATOR_ENGINE`.
     /// `.boxed` is not offered for it.
-    public static var validatorDefault: QuickJSBackend = {
+    public static var validatorDefault: QuickJSBackend {
+        get { validatorSetting.withLock { $0 } }
+        set { validatorSetting.withLock { $0 = newValue } }
+    }
+
+    private static let validatorSetting = Guarded<QuickJSBackend>({
         #if DEBUG
         if let name = ProcessInfo.processInfo.environment["WIDGET_SANDBOX_VALIDATOR_ENGINE"], let backend = QuickJSBackend(rawValue: name), backend != .boxed {
             return backend
         }
         #endif
         return isNovaAvailable ? .nova : .native
-    }()
-
+    }())
 
     /// Whether this backend runs the precompiled `.qbc` bundles (QuickJS bytecode); Nova evaluates their source.
     var runsBytecode: Bool { self != .nova }
@@ -88,8 +97,8 @@ public enum QuickJSBackend: String {
     func setMemoryLimit(_ bytes: Int)
     func collectGarbage()
     func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn)
-    func registerWordsFunction(_ name: String, _ handler: @escaping (Double, UnsafeBufferPointer<Double>, String) -> Void)
-    func registerOpsFunction(_ name: String, _ handler: @escaping (UnsafeBufferPointer<Int32>, UnsafeBufferPointer<UInt8>) -> Void)
+    func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void)
+    func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void)
     func evaluate(_ code: String, filename: String, asModule: Bool) throws -> JSResult
     /// One of our own bundles as a global script; true when it ran from code compiled once for the process and shared
     /// by every engine (Nova), false when it was evaluated from its source.
@@ -107,12 +116,12 @@ public enum QuickJSBackend: String {
 }
 
 /// An engine WidgetSandboxQuickJS provides for `.native` or `.boxed`.
-@_spi(QuickJSEngines) public struct QuickJSEngineRegistration {
-    public let isAvailable: () -> Bool
-    public let description: () -> String
-    public let make: (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine
+@_spi(QuickJSEngines) public struct QuickJSEngineRegistration: Sendable {
+    public let isAvailable: @Sendable () -> Bool
+    public let description: @Sendable () -> String
+    public let make: @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine
 
-    public init(isAvailable: @escaping () -> Bool, description: @escaping () -> String, make: @escaping (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine) {
+    public init(isAvailable: @escaping @Sendable () -> Bool, description: @escaping @Sendable () -> String, make: @escaping @Sendable (_ memoryLimitBytes: Int, _ maxStackBytes: Int) throws -> QuickJSEngine) {
         self.isAvailable = isAvailable
         self.description = description
         self.make = make
@@ -124,33 +133,24 @@ public enum QuickJSBackend: String {
 /// not make that call (an app that does not link the target) has no QuickJS, and `.native` and `.boxed` fail closed.
 /// Nova registers here too, from WidgetSandboxNova (`registerNovaEngine()`).
 @_spi(QuickJSEngines) public enum QuickJSEngineRegistry {
-    private static let lock = NSLock()
-    private static var engines: [QuickJSBackend: QuickJSEngineRegistration] = [:]
-    private static var bytecode: [String: Data] = [:]
+    private static let engines = Guarded<[QuickJSBackend: QuickJSEngineRegistration]>([:])
+    private static let bytecode = Guarded<[String: Data]>([:])
 
     public static func register(_ registration: QuickJSEngineRegistration, for backend: QuickJSBackend) {
-        lock.lock()
-        engines[backend] = registration
-        lock.unlock()
+        engines.withLock { $0[backend] = registration }
     }
 
     /// The `.qbc` of one of our bundles, by its name without the extension ("sandbox-bundle").
     public static func registerBytecode(_ data: Data, named name: String) {
-        lock.lock()
-        bytecode[name] = data
-        lock.unlock()
+        bytecode.withLock { $0[name] = data }
     }
 
     static func registration(for backend: QuickJSBackend) -> QuickJSEngineRegistration? {
-        lock.lock()
-        defer { lock.unlock() }
-        return engines[backend]
+        engines.withLock { $0[backend] }
     }
 
     static func bytecode(named name: String) -> Data? {
-        lock.lock()
-        defer { lock.unlock() }
-        return bytecode[name]
+        bytecode.withLock { $0[name] }
     }
 }
 
@@ -188,7 +188,11 @@ public final class QuickJSContext {
     }
 
     /// For the tests: makes every new boxed context fail with this reason, as a build without the box does.
-    static var boxedFailureForTesting: String?
+    static var boxedFailureForTesting: String? {
+        get { boxedFailure.withLock { $0 } }
+        set { boxedFailure.withLock { $0 = newValue } }
+    }
+    private static let boxedFailure = Guarded<String?>(nil)
 
     /// "native QuickJS", the boxed engine with the commit it was built from and how its memory is fenced, or Nova's
     /// version with its commit.
@@ -206,7 +210,7 @@ public final class QuickJSContext {
     /// CPU time consumed by the calling thread, in seconds; unaffected by how busy the machine is.
     public static func threadCPUTime() -> TimeInterval {
         var t = timespec()
-        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
         return TimeInterval(t.tv_sec) + TimeInterval(t.tv_nsec) / 1e9
     }
 
@@ -228,7 +232,7 @@ public final class QuickJSContext {
 
     /// The native engine's context, for the one piece of glue that talks to quickjs-ng itself (the 3D side
     /// channel, debug builds only); nil on the boxed engine, where no engine pointer leaves the box.
-    var nativeContext: OpaquePointer? { engine.nativeContext }
+    var nativeContext: OpaquePointer? { unsafe engine.nativeContext }
 
     func registerSideChannelFunction(_ name: String, _ handler: @escaping ([Widget3DArgument]) -> HostReturn) -> Bool {
         engine.registerSideChannelFunction(name, handler)
@@ -248,12 +252,12 @@ public final class QuickJSContext {
     public func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) { engine.registerFunction(name, handler) }
 
     /// `name(number, words: Float64Array, text)`: the words are only valid during the call.
-    public func registerWordsFunction(_ name: String, _ handler: @escaping (Double, UnsafeBufferPointer<Double>, String) -> Void) {
+    public func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {
         engine.registerWordsFunction(name, handler)
     }
 
     /// `name(words: Int32Array, strings: string)`: the words and the string's UTF-8 are only valid during the call.
-    public func registerOpsFunction(_ name: String, _ handler: @escaping (UnsafeBufferPointer<Int32>, UnsafeBufferPointer<UInt8>) -> Void) {
+    public func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {
         engine.registerOpsFunction(name, handler)
     }
 
@@ -310,8 +314,8 @@ private final class UnavailableQuickJS: QuickJSEngine {
     func setMemoryLimit(_ bytes: Int) {}
     func collectGarbage() {}
     func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) {}
-    func registerWordsFunction(_ name: String, _ handler: @escaping (Double, UnsafeBufferPointer<Double>, String) -> Void) {}
-    func registerOpsFunction(_ name: String, _ handler: @escaping (UnsafeBufferPointer<Int32>, UnsafeBufferPointer<UInt8>) -> Void) {}
+    func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {}
+    func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {}
     func evaluate(_ code: String, filename: String, asModule: Bool) throws -> JSResult { throw QuickJSError.engineFault(reason) }
     func evaluateBytecode(_ blob: Data, source: String) throws -> JSResult { throw QuickJSError.engineFault(reason) }
     func compileBytecode(_ code: String, filename: String) throws -> Data { throw QuickJSError.engineFault(reason) }

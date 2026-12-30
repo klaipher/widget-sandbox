@@ -304,8 +304,9 @@ final class QuickJSContextTests: QuickJSTestCase {
     func testStackCheckFollowsTheCallingThread() throws {
         // Depth reachable before QuickJS reports overflow (it throws RangeError, never crashes).
         let probe = "(function(){ var n = 0; function r(){ n++; r(); } try { r(); } catch (e) { if (!(e instanceof RangeError)) throw e; } return n; })()"
-        var js: QuickJSContext?
-        var depthOnCreator = 0.0
+        // Written by the other thread before `made` is fulfilled, read after it.
+        nonisolated(unsafe) var js: QuickJSContext?
+        nonisolated(unsafe) var depthOnCreator = 0.0
         let made = expectation(description: "created on another thread")
         let t = Thread {
             js = QuickJSContext(memoryLimitBytes: 16 << 20, backend: .native)

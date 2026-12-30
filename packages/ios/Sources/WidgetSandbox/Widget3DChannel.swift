@@ -2,7 +2,7 @@ import Foundation
 import QuartzCore
 import WidgetSandboxProtocol
 
-public struct Widget3DBytes {
+@safe public struct Widget3DBytes {
     public enum Kind {
         case float32
         case uint16
@@ -15,13 +15,13 @@ public struct Widget3DBytes {
     public let kind: Kind
 
     public init(borrowedPointer: UnsafeRawPointer, length: Int, kind: Kind) {
-        self.borrowedPointer = borrowedPointer
+        unsafe self.borrowedPointer = unsafe borrowedPointer
         self.length = length
         self.kind = kind
     }
 
     public func copy() -> Data {
-        Data(bytes: borrowedPointer, count: length)
+        unsafe Data(bytes: borrowedPointer, count: length)
     }
 }
 
@@ -79,12 +79,14 @@ public final class Widget3DChannel: WidgetSideChannel {
 
     public var onDiag: ((String, String) -> Void)?
     private let backend: Widget3DBackend
-    private let lock = NSLock()
-    private var surfaces: [Int: Widget3DSurface] = [:]
-    private var layers: [Int: CALayer] = [:]
-    private var visible = true
-    private var destroyed = false
-    private weak var renderer: SurfaceHostingRenderer?
+    private struct State {
+        var surfaces: [Int: Widget3DSurface] = [:]
+        var layers: [Int: CALayer] = [:]
+        var visible = true
+        var destroyed = false
+        weak var renderer: SurfaceHostingRenderer?
+    }
+    private let state = Guarded(State())
 
     public init(backend: Widget3DBackend, maxSurfaces: Int = Widget3DChannel.defaultMaxSurfaces, maxBytesPerCall: Int = Widget3DChannel.defaultMaxBytesPerCall) {
         self.backend = backend
@@ -93,21 +95,15 @@ public final class Widget3DChannel: WidgetSideChannel {
     }
 
     public var isDestroyed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return destroyed
+        state.withLock { $0.destroyed }
     }
 
     public var surfaceCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return surfaces.count
+        state.withLock { $0.surfaces.count }
     }
 
     public func surface(_ token: Int) -> Widget3DSurface? {
-        lock.lock()
-        defer { lock.unlock() }
-        return surfaces[token]
+        state.withLock { $0.surfaces[token] }
     }
 
     public func install(in js: QuickJSContext) {
@@ -122,12 +118,9 @@ public final class Widget3DChannel: WidgetSideChannel {
         }
         // `__tw3d` hands typed arrays over in place, which only the native engine does (WidgetSandboxQuickJS); the
         // boxed engine lets no engine pointer out and Nova copies.
-        lock.lock()
-        if destroyed {
-            lock.unlock()
+        if isDestroyed {
             return
         }
-        lock.unlock()
         let installed = js.registerSideChannelFunction("__tw3d") { [weak self] args in
             guard let self, !self.isDestroyed else {
                 return .undefined
@@ -179,37 +172,40 @@ public final class Widget3DChannel: WidgetSideChannel {
         guard backend.isAvailable else {
             return false
         }
-        lock.lock()
-        defer { lock.unlock() }
-        if destroyed {
-            return false
-        }
-        if surfaces[token] != nil {
+        return state.withLock { state in
+            if state.destroyed {
+                return false
+            }
+            if state.surfaces[token] != nil {
+                return true
+            }
+            if state.surfaces.count >= maxSurfaces {
+                return false
+            }
+            let surface = backend.makeSurface()
+            surface.setPaused(!state.visible)
+            surface.onDiag = { [weak self] kind, detail in
+                self?.onDiag?(kind, detail)
+            }
+            state.surfaces[token] = surface
             return true
         }
-        if surfaces.count >= maxSurfaces {
-            return false
-        }
-        let surface = backend.makeSurface()
-        surface.setPaused(!visible)
-        surface.onDiag = { [weak self] kind, detail in
-            self?.onDiag?(kind, detail)
-        }
-        surfaces[token] = surface
-        return true
     }
 
     public func connect(_ renderer: Renderer) {
         guard let renderer = renderer as? SurfaceHostingRenderer else {
             return
         }
-        lock.lock()
-        if destroyed {
-            lock.unlock()
+        let connected = state.withLock { state in
+            if state.destroyed {
+                return false
+            }
+            state.renderer = renderer
+            return true
+        }
+        guard connected else {
             return
         }
-        self.renderer = renderer
-        lock.unlock()
         renderer.surfaceLayout = { [weak self] token, size, scale, visible in
             self?.layout(token: token, size: size, scale: scale, visible: visible)
         }
@@ -229,27 +225,26 @@ public final class Widget3DChannel: WidgetSideChannel {
         guard let id = Self.token(token), let surface = surface(id) else {
             return nil
         }
-        lock.lock()
-        defer { lock.unlock() }
-        if destroyed {
-            return nil
-        }
-        if let layer = layers[id] {
+        return state.withLock { state in
+            if state.destroyed {
+                return nil
+            }
+            if let layer = state.layers[id] {
+                return layer
+            }
+            let layer = surface.makeLayer()
+            state.layers[id] = layer
             return layer
         }
-        let layer = surface.makeLayer()
-        layers[id] = layer
-        return layer
     }
 
     private func layout(token: String, size: CGSize, scale: CGFloat, visible: Bool) {
         guard let id = Self.token(token), let surface = surface(id) else {
             return
         }
-        lock.lock()
-        let layer = layers[id]
-        let shown = visible && self.visible && !destroyed
-        lock.unlock()
+        let (layer, shown) = state.withLock { state in
+            (state.layers[id], visible && state.visible && !state.destroyed)
+        }
         guard let layer, shown, size.width >= 1, size.height >= 1, size.width.isFinite, size.height.isFinite, scale.isFinite, scale > 0 else {
             surface.setPaused(true)
             return
@@ -259,29 +254,31 @@ public final class Widget3DChannel: WidgetSideChannel {
     }
 
     public func setVisible(_ value: Bool) {
-        lock.lock()
-        visible = value
-        let all = Array(surfaces.values)
-        lock.unlock()
+        let all = state.withLock { state in
+            state.visible = value
+            return Array(state.surfaces.values)
+        }
         if !value {
             all.forEach { $0.setPaused(true) }
         }
     }
 
     public func destroy() {
-        lock.lock()
-        if destroyed {
-            lock.unlock()
+        let taken: (surfaces: [Widget3DSurface], layers: [CALayer], renderer: SurfaceHostingRenderer?)? = state.withLock { state in
+            if state.destroyed {
+                return nil
+            }
+            state.destroyed = true
+            let taken = (Array(state.surfaces.values), Array(state.layers.values), state.renderer)
+            state.surfaces.removeAll()
+            state.layers.removeAll()
+            state.renderer = nil
+            return taken
+        }
+        guard let taken else {
             return
         }
-        destroyed = true
-        let all = Array(surfaces.values)
-        surfaces.removeAll()
-        let removed = Array(layers.values)
-        layers.removeAll()
-        let renderer = self.renderer
-        self.renderer = nil
-        lock.unlock()
+        let (all, removed, renderer) = (taken.surfaces, taken.layers, taken.renderer)
         callLock.lock()
         defer { callLock.unlock() }
         for surface in all {
@@ -300,7 +297,8 @@ public final class Widget3DChannel: WidgetSideChannel {
         } else if Thread.isMainThread {
             detach()
         } else {
-            DispatchQueue.main.async(execute: detach)
+            let handed = Handoff(value: detach)
+            DispatchQueue.main.async { handed.value() }
         }
     }
 }

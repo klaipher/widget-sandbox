@@ -24,7 +24,28 @@ enum CanvasBatchFastPath {
         direction globalAlpha imageSmoothingEnabled imageSmoothingQuality
         """)
 
-    private static let commandKinds = ["c", "s", "r", "g", "gs", "pn", "pc"]
+    /// The command kinds of the encoded canvas list.
+    private static func commandKind(_ name: Span<UInt8>) -> String? {
+        switch name.count {
+        case 1:
+            switch name[0] {
+            case UInt8(ascii: "c"): return "c"
+            case UInt8(ascii: "s"): return "s"
+            case UInt8(ascii: "r"): return "r"
+            case UInt8(ascii: "g"): return "g"
+            default: return nil
+            }
+        case 2:
+            switch (name[0], name[1]) {
+            case (UInt8(ascii: "g"), UInt8(ascii: "s")): return "gs"
+            case (UInt8(ascii: "p"), UInt8(ascii: "n")): return "pn"
+            case (UInt8(ascii: "p"), UInt8(ascii: "c")): return "pc"
+            default: return nil
+            }
+        default:
+            return nil
+        }
+    }
     static let pathMethods = WordSet("moveTo lineTo bezierCurveTo quadraticCurveTo arc arcTo ellipse rect roundRect closePath addPath")
     static let gradientTypes = WordSet("linear radial")
 
@@ -40,23 +61,24 @@ enum CanvasBatchFastPath {
 
         func contains(_ s: String) -> Bool {
             if s.isEmpty { return false }
-            var s = s
-            return s.withUTF8 { contains($0[...]) }
+            return s.withSpan { contains($0) }
         }
 
-        func contains(_ s: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
+        func contains(_ s: Span<UInt8>) -> Bool {
             guard s.count < byLength.count else { return false }
-            let base = s.base.baseAddress! + s.startIndex
-            for w in byLength[s.count] where w.withUnsafeBufferPointer({ memcmp($0.baseAddress!, base, s.count) == 0 }) { return true }
-            return false
+            // Same lengths: compared whole.
+            return s.withUnsafeBufferPointer { wanted in
+                byLength[wanted.count].contains { w in w.withUnsafeBufferPointer { unsafe memcmp($0.baseAddress!, wanted.baseAddress!, wanted.count) == 0 } }
+            }
         }
     }
 
     static func accept(_ json: String) -> [Int]? {
-        json.utf8.withContiguousStorageIfAvailable { accept(bytes: $0) } ?? nil
+        guard json.isContiguousUTF8 else { return nil }
+        return accept(bytes: json.utf8.span)
     }
 
-    static func accept(bytes b: UnsafeBufferPointer<UInt8>) -> [Int]? {
+    static func accept(bytes b: Span<UInt8>) -> [Int]? {
         if b.count > maxBatchBytes { return nil }
         var s = Scanner(b: b)
         var ids: [Int] = []
@@ -75,23 +97,22 @@ enum CanvasBatchFastPath {
         return ids
     }
 
-    struct Scanner {
-        let b: UnsafeBufferPointer<UInt8>
+    struct Scanner: ~Escapable {
+        let b: Span<UInt8>
         var i = 0
 
-        init(b: UnsafeBufferPointer<UInt8>) { self.b = b }
+        @_lifetime(copy b) init(b: Span<UInt8>) { self.b = b }
+
+        func string(_ range: Range<Int>) -> String { String(utf8: b.extracting(range)) }
 
         mutating func eat(_ c: UInt8) -> Bool {
             if i < b.count, b[i] == c { i += 1; return true }
             return false
         }
 
-        mutating func literal(_ s: StaticString) -> Bool {
-            let n = s.utf8CodeUnitCount
-            if b.count - i < n { return false }
-            let p = s.utf8Start
-            for k in 0..<n where b[i + k] != p[k] { return false }
-            i += n
+        @inline(__always) mutating func literal(_ s: StaticString) -> Bool {
+            guard b.matches(s, at: i) else { return false }
+            i += s.utf8CodeUnitCount
             return true
         }
 
@@ -120,25 +141,25 @@ enum CanvasBatchFastPath {
         }
 
         mutating func command() -> Bool {
-            guard eat(UInt8(ascii: "[")), let kindName = plainString(), let kind = CanvasBatchFastPath.commandKinds.first(where: { $0.utf8.elementsEqual(kindName) }) else { return false }
+            guard eat(UInt8(ascii: "[")), let kindName = plainString(), let kind = CanvasBatchFastPath.commandKind(b.extracting(kindName)) else { return false }
             switch kind {
             case "c":
-                guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.callMethods.contains(name) else { return false }
+                guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.callMethods.contains(b.extracting(name)) else { return false }
                 return arguments(max: 14)
             case "s":
-                guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.setProperties.contains(name), eat(UInt8(ascii: ",")) else { return false }
+                guard eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.setProperties.contains(b.extracting(name)), eat(UInt8(ascii: ",")) else { return false }
                 guard scalar() || objectReference() else { return false }
             case "r":
                 guard eat(UInt8(ascii: ",")), let w = number(), w >= 0, w <= 16384, eat(UInt8(ascii: ",")), let h = number(), h >= 0, h <= 16384 else { return false }
             case "g":
-                guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let type = plainString(), CanvasBatchFastPath.gradientTypes.contains(type) else { return false }
+                guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let type = plainString(), CanvasBatchFastPath.gradientTypes.contains(b.extracting(type)) else { return false }
                 return arguments(max: 13)
             case "gs":
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let color = plainString(), color.count < 256 else { return false }
             case "pn":
                 guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), literal("null") || plainString() != nil else { return false }
             case "pc":
-                guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.pathMethods.contains(name) else { return false }
+                guard eat(UInt8(ascii: ",")), number() != nil, eat(UInt8(ascii: ",")), let name = plainString(), CanvasBatchFastPath.pathMethods.contains(b.extracting(name)) else { return false }
                 return arguments(max: 13)
             default:
                 return false
@@ -185,13 +206,14 @@ enum CanvasBatchFastPath {
             return eat(UInt8(ascii: "}"))
         }
 
-        mutating func plainString() -> Slice<UnsafeBufferPointer<UInt8>>? {
+        /// The range of the next string's bytes, when it has no escape and no control character.
+        mutating func plainString() -> Range<Int>? {
             guard eat(UInt8(ascii: "\"")) else { return nil }
             let start = i
             while i < b.count {
                 let c = b[i]
                 if c == UInt8(ascii: "\"") {
-                    let s = b[start..<i]
+                    let s = start..<i
                     i += 1
                     return s
                 }
@@ -219,7 +241,7 @@ enum CanvasBatchFastPath {
 }
 
 enum JSNumberText {
-    static func canonicalEnd(_ b: UnsafeBufferPointer<UInt8>, from start: Int) -> Int? {
+    static func canonicalEnd(_ b: Span<UInt8>, from start: Int) -> Int? {
         var i = start
         let n = b.count
         var negative = false
@@ -254,18 +276,15 @@ enum JSNumberText {
         return slowCanonical(b, start: start, end: i) ? i : nil
     }
 
-    static func value(_ b: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Double? {
-        let length = end - start
-        if length > 40 { return nil }
-        var token = [CChar](repeating: 0, count: length + 1)
-        for k in 0..<length { token[k] = CChar(bitPattern: b[start + k]) }
-        let value = strtod(token, nil)
+    static func value(_ b: Span<UInt8>, start: Int, end: Int) -> Double? {
+        if end - start > 40 { return nil }
+        let value = cNumber(b.extracting(start..<end))
         return value.isFinite ? value : nil
     }
 
     @inline(__always) private static func isDigit(_ c: UInt8) -> Bool { c >= 0x30 && c <= 0x39 }
 
-    private static func fastCanonical(_ b: UnsafeBufferPointer<UInt8>, negative: Bool, intStart: Int, intEnd: Int, fracStart: Int, fracEnd: Int) -> Bool {
+    private static func fastCanonical(_ b: Span<UInt8>, negative: Bool, intStart: Int, intEnd: Int, fracStart: Int, fracEnd: Int) -> Bool {
         let intDigits = intEnd - intStart
         let hasFraction = fracEnd > fracStart
         if intDigits > 21 { return false }
@@ -283,16 +302,7 @@ enum JSNumberText {
         return last - intStart <= 15
     }
 
-    private static func parse(_ b: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Double {
-        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 48) { buffer in
-            let length = min(end - start, 47)
-            for k in 0..<length { buffer[k] = CChar(bitPattern: b[start + k]) }
-            buffer[length] = 0
-            return strtod(buffer.baseAddress!, nil)
-        }
-    }
-
-    private static func plainCanonical(_ b: UnsafeBufferPointer<UInt8>, start: Int, end: Int, intStart: Int, intEnd: Int, fracStart: Int, fracEnd: Int) -> Bool? {
+    private static func plainCanonical(_ b: Span<UInt8>, start: Int, end: Int, intStart: Int, intEnd: Int, fracStart: Int, fracEnd: Int) -> Bool? {
         let intDigits = intEnd - intStart
         if intDigits > 21 || end - start > 40 { return nil }
         var sigStart: Int
@@ -311,13 +321,16 @@ enum JSNumberText {
         if fracEnd == fracStart { while sigEnd > sigStart + 1, b[sigEnd - 1] == 0x30 { sigEnd -= 1 } }
         let tokenDigits = sigEnd - sigStart - (sigStart < intEnd && sigEnd > intEnd ? 1 : 0)
         if tokenDigits > 17 { return false }
-        let value = parse(b, start: start, end: end)
+        let value = cNumber(b.extracting(start..<min(end, start + 47)))
         guard value.isFinite, value != 0 else { return nil }
         var text = abs(value).description
-        return text.withUTF8 { d -> Bool? in
+        text.makeContiguousUTF8()
+        do {
+            let utf8 = text.utf8
+            let d = utf8.span
             var mantissaEnd = d.count
             var exponent = 0
-            if let e = d.firstIndex(of: UInt8(ascii: "e")) {
+            if let e = d.index(of: UInt8(ascii: "e"), from: 0) {
                 mantissaEnd = e
                 var k = e + 1
                 var negativeExponent = false
@@ -357,12 +370,10 @@ enum JSNumberText {
         }
     }
 
-    private static func slowCanonical(_ b: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> Bool {
+    private static func slowCanonical(_ b: Span<UInt8>, start: Int, end: Int) -> Bool {
         let length = end - start
         if length > 40 { return false }
-        var token = [CChar](repeating: 0, count: length + 1)
-        for k in 0..<length { token[k] = CChar(bitPattern: b[start + k]) }
-        let value = strtod(token, nil)
+        let value = cNumber(b.extracting(start..<end))
         guard value.isFinite else { return false }
         let printed = bytes(value)
         guard printed.count == length else { return false }

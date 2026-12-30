@@ -63,11 +63,10 @@ enum JSONText {
     static let maxDepth = 512
 
     static func parse(_ text: String) -> JSONValue? {
-        var text = text
-        return text.withUTF8 { parse(bytes: $0) }
+        return text.withSpan { parse(bytes: $0) }
     }
 
-    static func parse(bytes b: UnsafeBufferPointer<UInt8>) -> JSONValue? {
+    static func parse(bytes b: Span<UInt8>) -> JSONValue? {
         var p = Parser(b: b)
         p.space()
         guard let v = p.value(0) else { return nil }
@@ -75,18 +74,19 @@ enum JSONText {
         return p.i == b.count ? v : nil
     }
 
-    private struct Parser {
-        let b: UnsafeBufferPointer<UInt8>
+    private struct Parser: ~Escapable {
+        let b: Span<UInt8>
         var i = 0
+
+        @_lifetime(copy b) init(b: Span<UInt8>) { self.b = b }
 
         mutating func space() {
             while i < b.count, b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0d { i += 1 }
         }
 
         mutating func literal(_ s: StaticString) -> Bool {
-            let n = s.utf8CodeUnitCount
-            guard b.count - i >= n, memcmp(b.baseAddress! + i, s.utf8Start, n) == 0 else { return false }
-            i += n
+            guard b.matches(s, at: i) else { return false }
+            i += s.utf8CodeUnitCount
             return true
         }
 
@@ -159,10 +159,7 @@ enum JSONText {
                 while i < b.count, b[i] >= 0x30, b[i] <= 0x39 { i += 1 }
                 guard i > digits else { return nil }
             }
-            let length = i - start
-            var token = [CChar](repeating: 0, count: length + 1)
-            for k in 0..<length { token[k] = CChar(bitPattern: b[start + k]) }
-            return .number(strtod(token, nil))
+            return .number(cNumber(b.extracting(start..<i)))
         }
 
         mutating func hex4() -> UInt16? {
@@ -189,11 +186,11 @@ enum JSONText {
             while i < b.count, b[i] != 0x22, b[i] != 0x5c, b[i] >= 0x20 { i += 1 }
             guard i < b.count else { return nil }
             if b[i] == 0x22 {
-                let s = String(decoding: UnsafeBufferPointer(rebasing: b[start..<i]), as: UTF8.self)
+                let s = String(utf8: b.extracting(start..<i))
                 i += 1
                 return s
             }
-            var out = Array(b[start..<i])
+            var out = b.extracting(start..<i).array
             while i < b.count {
                 let c = b[i]
                 if c == 0x22 { i += 1; return String(decoding: out, as: UTF8.self) }
@@ -296,13 +293,12 @@ enum JSONText {
 
     static func writeString(_ s: String, to out: inout [UInt8]) {
         out.append(0x22)
-        var s = s
-        s.withUTF8 { b in
+        s.withSpan { b in
             var plain = 0
             for k in 0..<b.count {
                 let c = b[k]
                 if c >= 0x20, c != 0x22, c != 0x5c { continue }
-                out.append(contentsOf: UnsafeBufferPointer(rebasing: b[plain..<k]))
+                out.append(b.extracting(plain..<k))
                 plain = k + 1
                 switch c {
                 case 0x22: out += [0x5c, 0x22]
@@ -317,7 +313,7 @@ enum JSONText {
                     out += [0x5c, 0x75, 0x30, 0x30, hex[Int(c >> 4)], hex[Int(c & 15)]]
                 }
             }
-            out.append(contentsOf: UnsafeBufferPointer(rebasing: b[plain..<b.count]))
+            out.append(b.extracting(plain..<b.count))
         }
         out.append(0x22)
     }

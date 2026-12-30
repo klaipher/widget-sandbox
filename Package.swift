@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 import PackageDescription
 
 // The macOS integration branch runs widgets, our bundles and the trusted validator on Nova (packages/nova-engine). The
@@ -118,6 +118,17 @@ let package = Package(
         ),
     ]
 )
+
+// Swift 6 with strict memory safety as an error. The parsers of what a widget sends keep a `Span` of the bytes, which
+// needs Lifetimes. The run-time isolation checks are off where the package is a path dependency: closures handed to C
+// and Dispatch run off their declared actor. Tests keep the compiler's concurrency checks only.
+for target in package.targets where target.type == .regular || target.type == .test {
+    if target.name == "CQuickJS" || target.name == "CQuickJSBox" { continue }
+    var settings: [SwiftSetting] = [.swiftLanguageMode(.v6), .enableExperimentalFeature("Lifetimes")]
+    if target.type == .regular { settings += [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)] }
+    if localCheckout { settings += [.unsafeFlags(["-Xfrontend", "-disable-dynamic-actor-isolation"])] }
+    target.swiftSettings = settings
+}
 
 if optimizesDebug {
     for target in package.targets where target.type == .regular && target.name != "CQuickJS" {

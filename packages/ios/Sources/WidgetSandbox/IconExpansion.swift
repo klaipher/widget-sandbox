@@ -260,15 +260,13 @@ final class IconExpansion {
     private func restore(_ text: String, _ budget: inout Budget) -> String? {
         let width = marker.count + Self.indexDigits
         guard text.utf8.count >= width else { return nil }
-        var text = text
-        return text.withUTF8 { b -> String? in
-            guard let base = b.baseAddress else { return nil }
+        let marker = self.marker
+        return text.withSpan { b -> String? in
             var out: [UInt8] = []
             var copied = 0
             var from = 0
             while from + width <= b.count, !budget.spent {
-                guard let hit = marker.withUnsafeBufferPointer({ memmem(base + from, b.count - from, $0.baseAddress!, $0.count) }) else { break }
-                let at = base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+                guard let at = b.index(of: marker.span, from: from) else { break }
                 from = at + 1
                 guard at + width <= b.count, let index = Self.index(b, at + marker.count), index < urls.count else { continue }
                 let url = urls[index]
@@ -278,18 +276,18 @@ final class IconExpansion {
                 }
                 budget.left -= url.count
                 if out.isEmpty { out.reserveCapacity(b.count + url.count) }
-                out.append(contentsOf: UnsafeBufferPointer(rebasing: b[copied..<at]))
+                out.append(b.extracting(copied..<at))
                 out.append(contentsOf: url)
                 copied = at + width
                 from = copied
             }
             if copied == 0 { return nil }
-            out.append(contentsOf: UnsafeBufferPointer(rebasing: b[copied..<b.count]))
+            out.append(b.extracting(copied..<b.count))
             return String(decoding: out, as: UTF8.self)
         }
     }
 
-    private static func index(_ b: UnsafeBufferPointer<UInt8>, _ start: Int) -> Int? {
+    private static func index(_ b: Span<UInt8>, _ start: Int) -> Int? {
         var n = 0
         for k in start..<(start + indexDigits) {
             let c = b[k]
@@ -303,15 +301,14 @@ final class IconExpansion {
 
     /// A cheap pre-filter (ASCII case-insensitive, so it may say yes for `ICON:`); the patterns above decide.
     static func mayContainIcon(_ json: String) -> Bool {
-        let found = json.utf8.withContiguousStorageIfAvailable { mayContainIcon(bytes: $0) }
-        return found ?? (json.range(of: "icon:", options: .caseInsensitive) != nil)
+        guard json.isContiguousUTF8 else { return json.range(of: "icon:", options: .caseInsensitive) != nil }
+        return mayContainIcon(bytes: json.utf8.span)
     }
 
-    static func mayContainIcon(bytes b: UnsafeBufferPointer<UInt8>) -> Bool {
-        guard let base = b.baseAddress, b.count >= 5 else { return false }
+    static func mayContainIcon(bytes b: Span<UInt8>) -> Bool {
+        guard b.count >= 5 else { return false }
         var i = 4
-        while i < b.count, let hit = memchr(base + i, 0x3a, b.count - i) {
-            let k = base.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+        while i < b.count, let k = b.index(of: 0x3a, from: i) {
             if b[k - 4] | 0x20 == 0x69, b[k - 3] | 0x20 == 0x63, b[k - 2] | 0x20 == 0x6f, b[k - 1] | 0x20 == 0x6e { return true }
             i = k + 1
         }
@@ -326,10 +323,10 @@ final class IconExpansion {
         let ns = text as NSString
         var out = ""
         var last = 0
-        regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, stop in
+        unsafe regex.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) { match, _, stop in
             guard let match else { return }
             if limitReported {
-                stop.pointee = true
+                unsafe stop.pointee = true
                 return
             }
             let icon = ns.substring(with: match.range(at: 2))

@@ -2,6 +2,7 @@ import XCTest
 @testable import WidgetSandbox
 
 final class FirstContentTests: QuickJSTestCase {
+    @MainActor
     func testSizeReportedWhileApplyingOpsCountsAsFirstContent() {
         let host = try! WidgetHost(html: "<div style='height:120px'>Hello</div>", theme: WidgetTheme(), width: 300, rendererFactory: { _, _, _ in SynchronousSizeRenderer() })
         defer { host.destroy() }
@@ -64,8 +65,8 @@ final class FirstContentTests: QuickJSTestCase {
     }
 }
 
-private final class EarlySizeRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+private final class EarlySizeRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
     let painted: Bool
@@ -99,8 +100,8 @@ private final class EarlySizeRenderer: Renderer {
     func destroy() {}
 }
 
-private final class SynchronousSizeRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+private final class SynchronousSizeRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
 
@@ -128,8 +129,8 @@ private final class SynchronousSizeRenderer: Renderer {
 
 /// Reports its size at load, answers the host's render acks only when the test says so, and remembers how many op
 /// batches it had applied when each ack was asked for.
-private final class ManualAckRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+private final class ManualAckRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
     var opsBatches = 0

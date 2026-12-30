@@ -7,6 +7,7 @@
 // pass it through the validator before it reaches the renderer.
 
 import Foundation
+import Synchronization
 import WidgetSandboxProtocol
 import QuartzCore
 
@@ -160,19 +161,13 @@ public final class SandboxEngine {
     private var decodingRemoteCallback = false
     private let remoteCallbacks = RemoteCallbackBudget()
     public let queue = JSThread(name: "widget.sandbox")
-    private let delegateLock = NSLock()
-    private weak var _delegate: SandboxEngineDelegate?
+    private struct WeakDelegate { weak var value: SandboxEngineDelegate? }
+    private let delegateState = Guarded(WeakDelegate())
     /// Set on the owner's thread, read on the JS thread.
     public var delegate: SandboxEngineDelegate? {
-        get {
-            delegateLock.lock()
-            defer { delegateLock.unlock() }
-            return _delegate
-        }
+        get { delegateState.withLock { $0.value } }
         set {
-            delegateLock.lock()
-            _delegate = newValue
-            delegateLock.unlock()
+            delegateState.withLock { $0.value = newValue }
             if remote != nil, newValue != nil {
                 queue.async { self.deliverPendingDeath() }
             }
@@ -190,7 +185,11 @@ public final class SandboxEngine {
     private var pendingDeath: String?
 
     /// Set by a host whose engines run in another process: `make` builds client-mode engines through it.
-    public static var remoteChannelFactory: ((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)?
+    public static var remoteChannelFactory: ((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)? {
+        get { remoteChannelHook.withLock { $0 } }
+        set { remoteChannelHook.withLock { $0 = newValue } }
+    }
+    private static let remoteChannelHook = Guarded<((Set<String>, QuickJSBackend) -> SandboxRemoteChannel)?>(nil)
 
     /// Side channels get the engine's QuickJS context, which a remote engine does not have; they only work in builds
     /// that install them (`Widget3DChannel`), and only such hosts keep their engine in process.
@@ -387,7 +386,11 @@ public final class SandboxEngine {
 
     static let hostGlobals = ["__host", "__hostBinary", "__hostCanvas", "__hostOps", "__twDispatch"]
     #if DEBUG
-    static var hidesHostFunctions = true
+    static var hidesHostFunctions: Bool {
+        get { hidesHostFunctionsSetting.load(ordering: .sequentiallyConsistent) }
+        set { hidesHostFunctionsSetting.store(newValue, ordering: .sequentiallyConsistent) }
+    }
+    private static let hidesHostFunctionsSetting = Atomic<Bool>(true)
     #else
     static let hidesHostFunctions = true
     #endif
@@ -484,7 +487,7 @@ public final class SandboxEngine {
                 stats.ops += Int(words[1])
                 taskOpsCostMs += CpuBudget.opsCostMs(ops: max(0, Int(words[1])), canvasCommands: Self.canvasCommands(in: canvas))
                 binaryBatches += 1
-                delegate?.engine(self, binaryOps: BinaryOpsPayload(words: Array(words), strings: Array(strings)), canvas: canvas)
+                delegate?.engine(self, binaryOps: BinaryOpsPayload(words: words.array, strings: strings.array), canvas: canvas)
             }
         }
         if runtimeFeatures.contains("canvasWords") {
@@ -532,7 +535,7 @@ public final class SandboxEngine {
         if dead { return }
         js.setMemoryLimit(config.memoryLimitBytes)
         if let bundleEval {
-            delegate?.engine(self, diag: "boot", detail: String(format: "sandbox bundle eval %.0f ms (%@%@)", bundleEval.ms, bundleEval.how, wasPrewarmed ? ", prewarmed" : ""))
+            unsafe delegate?.engine(self, diag: "boot", detail: String(format: "sandbox bundle eval %.0f ms (%@%@)", bundleEval.ms, bundleEval.how, wasPrewarmed ? ", prewarmed" : ""))
         }
         // Only a host that opted in hears about it: which box runs this widget.
         if backend != .native { delegate?.engine(self, diag: "engine", detail: js.engineDescription) }
@@ -848,7 +851,7 @@ public final class SandboxEngine {
             return true
         }
         if budget.shouldKill(now) {
-            kill(String(format: "CPU quota: throttled for %.1f s (%d ms per %d ms, cpuKillAfterMs=%d)", budget.throttledFor(now) / 1000, Int(config.cpuQuotaMs), Int(config.cpuQuotaWindowMs), Int(config.cpuKillAfterMs)))
+            unsafe kill(String(format: "CPU quota: throttled for %.1f s (%d ms per %d ms, cpuKillAfterMs=%d)", budget.throttledFor(now) / 1000, Int(config.cpuQuotaMs), Int(config.cpuQuotaWindowMs), Int(config.cpuKillAfterMs)))
             return true
         }
         defer_(kind, arg)
@@ -989,7 +992,7 @@ public final class SandboxEngine {
         case "random":
             let n = min(max(Int(arg) ?? 0, 0), 65536)
             var bytes = [UInt8](repeating: 0, count: n)
-            _ = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }
+            _ = bytes.withUnsafeMutableBytes { unsafe SecRandomCopyBytes(kSecRandomDefault, n, $0.baseAddress!) }
             return .string("[" + bytes.map(String.init).joined(separator: ",") + "]")
         case "stat":
             if let s = Self.parse(arg) as? [String: Any] {
@@ -1457,8 +1460,7 @@ public final class SandboxEngine {
     /// Canvas commands in an ops batch's JSON (the main-thread cost): the elements of each `"cmds":[...]` array; strings
     /// are skipped (inside one a quote is always `\"`), as is anything nested in a command.
     static func countCanvasCommands(inJSON json: String) -> Int {
-        var json = json
-        return json.withUTF8 { b -> Int in
+        return json.withSpan { b -> Int in
             let needle = Array("\"cmds\":[".utf8)
             let n = b.count
             var count = 0
@@ -1476,7 +1478,7 @@ public final class SandboxEngine {
                 }
                 if depth == 0 {
                     if c == 0x22 {
-                        if n - i >= needle.count, needle.indices.allSatisfy({ b[i + $0] == needle[$0] }) {
+                        if b.matches(needle.span, at: i) {
                             i += needle.count
                             depth = 1
                             expecting = true
@@ -1927,16 +1929,11 @@ public struct WidgetRequestCompletion {
 }
 
 /// The first call of a request's completion wins; the client may call it from any thread, any number of times.
-private final class RequestOnce {
-    private let lock = NSLock()
-    private var done = false
+private final class RequestOnce: Sendable {
+    private let done = Atomic<Bool>(false)
 
     func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if done { return false }
-        done = true
-        return true
+        !done.exchange(true, ordering: .sequentiallyConsistent)
     }
 }
 
@@ -1945,7 +1942,7 @@ private final class RequestOnce {
 /// The JavaScript shipped with the package (built by `pnpm build:ios`). The
 /// directory is deliberately not called "Resources": codesign rejects iOS
 /// bundles with a top-level Resources/ folder ("bundle format unrecognized").
-public final class SandboxResources {
+public final class SandboxResources: Sendable {
     public static let shared = SandboxResources()
 
     public let sandboxBundle: String

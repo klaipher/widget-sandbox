@@ -142,7 +142,8 @@ extension RendererEnvironment {
 /// itself one web view at a time when the run loop is idle and `canRefill`
 /// agrees (a scrolling list says no while a flick is in progress).
 public final class RendererPool {
-    public static let shared = RendererPool()
+    // The pool is the main thread's; what touches its web views says so with `assumeIsolated`, which checks it.
+    public nonisolated(unsafe) static let shared = RendererPool()
 
     /// Renderers to keep ready; 0 disables the pool.
     public var targetSize = 0 { didSet { trim(); scheduleRefill() } }
@@ -174,44 +175,56 @@ public final class RendererPool {
     /// A pre-loaded renderer, or nil when the pool is empty.
     public func take() -> RendererWebView? {
         taken += 1
-        while let last = idle.last, !last.isUsable { idle.removeLast().destroy() }
+        while let last = idle.last, MainActor.assumeIsolated({ !last.isUsable }) { destroy(idle.removeLast()) }
         guard let r = idle.popLast() else { scheduleRefill(); return nil }
         hits += 1
-        r.webView.removeFromSuperview()
+        MainActor.assumeIsolated { r.webView.removeFromSuperview() }
         scheduleRefill()
         return r
     }
 
     public func recycle(_ renderer: RendererWebView) {
-        guard targetSize > 0, CACurrentMediaTime() >= pressureUntil, renderer.isUsable, idle.count + resetting.count < targetSize * 2 else {
-            renderer.destroy()
+        guard targetSize > 0, CACurrentMediaTime() >= pressureUntil, MainActor.assumeIsolated({ renderer.isUsable }), idle.count + resetting.count < targetSize * 2 else {
+            destroy(renderer)
             return
         }
         let key = ObjectIdentifier(renderer)
         guard resetting[key] == nil else { return }
         resetting[key] = renderer
-        renderer.prepareForReuse { [weak self, weak renderer] success in
-            guard let self, let renderer, self.resetting.removeValue(forKey: key) != nil else { return }
-            if success, self.targetSize > 0, self.idle.count < self.targetSize * 2 {
-                self.idle.append(renderer)
-                self.recycled += 1
-            } else {
-                renderer.destroy()
+        nonisolated(unsafe) let pool = self
+        MainActor.assumeIsolated {
+            renderer.prepareForReuse { [weak renderer] success in
+                guard let renderer, unsafe pool.resetting.removeValue(forKey: key) != nil else { return }
+                if success, unsafe pool.targetSize > 0, unsafe pool.idle.count < pool.targetSize * 2 {
+                    unsafe pool.idle.append(renderer)
+                    unsafe pool.recycled += 1
+                } else {
+                    unsafe pool.destroy(renderer)
+                }
             }
         }
     }
 
+    private func destroy(_ renderer: RendererWebView) {
+        MainActor.assumeIsolated { renderer.destroy() }
+    }
+
     private func trim() {
-        while idle.count > max(0, targetSize * 2) { idle.removeLast().destroy() }
+        while idle.count > max(0, targetSize * 2) { destroy(idle.removeLast()) }
         if targetSize <= 0 { drain() }
     }
 
     private func makeOne() {
         let t0 = CACurrentMediaTime()
-        let r = RendererWebView(rendererBundle: resources.rendererBundle, theme: theme, environment: .shared)
-        r.webView.frame = CGRect(x: 0, y: 0, width: width, height: 300)
-        parkingView?.addSubview(r.webView)
-        r.load()
+        let bundle = resources.rendererBundle, theme = theme, width = width
+        let parkingView = parkingView
+        let r = MainActor.assumeIsolated {
+            let r = RendererWebView(rendererBundle: bundle, theme: theme, environment: .shared)
+            r.webView.frame = CGRect(x: 0, y: 0, width: width, height: 300)
+            parkingView?.addSubview(r.webView)
+            r.load()
+            return r
+        }
         idle.append(r)
         created += 1
         WidgetWarmup.mainThreadWork?("renderer-create", (CACurrentMediaTime() - t0) * 1000)
@@ -250,6 +263,6 @@ public final class RendererPool {
         let renderers = idle + Array(resetting.values)
         idle.removeAll()
         resetting.removeAll()
-        renderers.forEach { $0.destroy() }
+        renderers.forEach { destroy($0) }
     }
 }

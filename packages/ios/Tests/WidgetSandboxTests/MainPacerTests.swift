@@ -3,7 +3,7 @@ import XCTest
 
 final class MainPacerTests: QuickJSTestCase {
     func testDeliveriesKeepTheirOrderAndLeaveTheMainRunLoopBetweenBudgets() {
-        var order: [Int] = []
+        nonisolated(unsafe) var order: [Int] = []  // appended on the main thread only
         var turns = 0
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeTimers.rawValue, true, 0) { _, _ in turns += 1 }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)

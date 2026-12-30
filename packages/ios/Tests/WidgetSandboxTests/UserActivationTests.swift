@@ -262,6 +262,7 @@ final class UserActivationTests: QuickJSTestCase {
         XCTAssertEqual(h.blocked, 1)
     }
 
+    @MainActor
     func testHiddenWidgetCannotUseActivation() {
         let h = Harness("<a id='a' href='https://example.com/x'>x</a>")
         h.host.setVisible(false)
@@ -344,8 +345,8 @@ final class UserActivationTests: QuickJSTestCase {
     }
 }
 
-final class RecordingRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+final class RecordingRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
     var messages: [String] = []

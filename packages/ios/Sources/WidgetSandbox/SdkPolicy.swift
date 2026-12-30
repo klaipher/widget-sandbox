@@ -545,7 +545,7 @@ public enum SdkPolicy {
     /// `rateLimited` (a background request sooner than 5 s after the last one, unless the widget appeared on screen since).
     /// A wallet call (`decideWallet`), or a request that asks for the wallet, goes out only as `foreground` or `granted`
     /// (no press, but within 10 s of the answer to a call made by a tap); `noWallet` when the client has no wallet for this user.
-    public enum RequestVerdict: String {
+    public enum RequestVerdict: String, Sendable {
         case foreground, background, held, granted, disabled, busy
         case noWallet = "no-wallet"
         case noActivation = "no-activation"

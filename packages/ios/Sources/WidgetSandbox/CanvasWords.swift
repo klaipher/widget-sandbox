@@ -8,7 +8,7 @@ enum CanvasWords {
     static let maxPayloads = 64
     static let maxListLength = 4096
 
-    static func batch(words: UnsafeBufferPointer<Double>, strings joined: String) -> WidgetCanvasBatch? {
+    static func batch(words: Span<Double>, strings joined: String) -> WidgetCanvasBatch? {
         guard words.count >= 1, words.count <= maxWords, joined.utf8.count <= maxStringBytes else { return nil }
         let m = words[words.count - 1]
         guard m >= 0, m <= Double(min(maxStrings, words.count - 1)), m == m.rounded() else { return nil }
@@ -16,23 +16,24 @@ enum CanvasWords {
         let commandWords = words.count - 1 - count
         var strings: [String] = []
         strings.reserveCapacity(count)
-        var joined = joined
-        let ascii: Bool? = joined.withUTF8 { b in
+        let ascii: Bool? = joined.withSpan { b in
             var total = 0.0
             for k in 0..<count { total += words[commandWords + k] }
-            guard total == Double(b.count), !b.contains(where: { $0 >= 0x80 }) else { return nil }
+            guard total == Double(b.count) else { return nil }
+            guard b.isASCII else { return nil }
             var at = 0
             for k in 0..<count {
                 let length = words[commandWords + k]
                 guard length >= 0, length == length.rounded(), Double(b.count - at) >= length else { return false }
                 let end = at + Int(length)
-                strings.append(String(decoding: UnsafeBufferPointer(rebasing: b[at..<end]), as: UTF8.self))
+                strings.append(String(utf8: b.extracting(at..<end)))
                 at = end
             }
             return at == b.count
         }
         if ascii == false { return nil }
-        if ascii == true { return WidgetCanvasBatch(words: Array(words[0..<commandWords]), strings: strings) }
+        let commands = words.extracting(0..<commandWords).array
+        if ascii == true { return WidgetCanvasBatch(words: commands, strings: strings) }
         let units = Array(joined.utf16)
         var at = 0
         for k in 0..<count {
@@ -43,21 +44,22 @@ enum CanvasWords {
             at = end
         }
         guard at == units.count else { return nil }
-        return WidgetCanvasBatch(words: Array(words[0..<commandWords]), strings: strings)
+        return WidgetCanvasBatch(words: commands, strings: strings)
     }
 
     private static func plain(_ s: String) -> Bool {
-        var s = s
-        return s.withUTF8 { b in
+        return s.withSpan { b in
             if b.count > CanvasBatchFastPath.maxStringBytes { return false }
-            for c in b where c < 0x20 || c == 0x22 || c == 0x5c { return false }
+            for k in 0..<b.count {
+                let c = b[k]
+                if c < 0x20 || c == 0x22 || c == 0x5c { return false }
+            }
             return true
         }
     }
 
     private static func mentionsIcon(_ s: String) -> Bool {
-        var s = s
-        return s.withUTF8 { b in
+        return s.withSpan { b in
             guard b.count >= 5 else { return false }
             for i in 4..<b.count where b[i] == 0x3a && b[i - 4] | 0x20 == 0x69 && b[i - 3] | 0x20 == 0x63 && b[i - 2] | 0x20 == 0x6f && b[i - 1] | 0x20 == 0x6e { return true }
             return false
@@ -230,7 +232,7 @@ enum CanvasWords {
     /// Each payload key counts once: a later `{"op":"canvas","id":N,"bin":K}` with the same K stays
     /// in the JSON as it is, without commands, and the validator rejects it, so one payload is
     /// never expanded or validated more than once per batch.
-    fileprivate static func placeholders(_ b: UnsafeBufferPointer<UInt8>) -> [Placeholder] {
+    fileprivate static func placeholders(_ b: Span<UInt8>) -> [Placeholder] {
         var out: [Placeholder] = []
         var seen = Set<Int>()
         var i = 0
@@ -242,12 +244,11 @@ enum CanvasWords {
             return i > start ? v : nil
         }
         while i + prefix.count < n {
-            guard let hit = memchr(b.baseAddress! + i, 0x7b, n - i) else { break }
-            let at = b.baseAddress!.distance(to: hit.assumingMemoryBound(to: UInt8.self))
+            guard let at = b.index(of: 0x7b, from: i) else { break }
             var j = at
-            if n - j > prefix.count, prefix.indices.allSatisfy({ b[j + $0] == prefix[$0] }) {
+            if n - j > prefix.count, b.matches(prefix.span, at: j) {
                 j += prefix.count
-                if let id = digits(&j), n - j > middle.count, middle.indices.allSatisfy({ b[j + $0] == middle[$0] }) {
+                if let id = digits(&j), n - j > middle.count, b.matches(middle.span, at: j) {
                     j += middle.count
                     if let key = digits(&j), j < n, b[j] == 0x7d {
                         if seen.insert(key).inserted { out.append(Placeholder(range: at..<(j + 1), id: id, key: key)) }
@@ -262,10 +263,9 @@ enum CanvasWords {
     }
 
     static func only(_ json: String, _ canvas: [Int: WidgetCanvasBatch]) -> [(id: Int, batch: WidgetCanvasBatch)]? {
-        var json = json
-        return json.withUTF8 { b -> [(id: Int, batch: WidgetCanvasBatch)]? in
+        return json.withSpan { b -> [(id: Int, batch: WidgetCanvasBatch)]? in
             let found = placeholders(b)
-            guard !found.isEmpty, b.first == 0x5b, b.last == 0x5d else { return nil }
+            guard !found.isEmpty, b[0] == 0x5b, b[b.count - 1] == 0x5d else { return nil }
             var expected = 1
             var out: [(id: Int, batch: WidgetCanvasBatch)] = []
             for (index, p) in found.enumerated() {
@@ -279,19 +279,18 @@ enum CanvasWords {
     }
 
     static func splice(_ json: String, _ canvas: [Int: WidgetCanvasBatch]) -> String {
-        var json = json
-        return json.withUTF8 { b -> String in
+        return json.withSpan { b -> String in
             let found = placeholders(b)
-            if found.isEmpty { return String(decoding: b, as: UTF8.self) }
+            if found.isEmpty { return String(utf8: b) }
             var out = ""
             out.reserveCapacity(b.count)
             var last = 0
             for p in found {
-                out += String(decoding: b[last..<p.range.lowerBound], as: UTF8.self)
+                out += String(utf8: b.extracting(last..<p.range.lowerBound))
                 out += "{\"op\":\"canvas\",\"id\":\(p.id),\"cmds\":" + (canvas[p.key].flatMap(commandsJSON) ?? "null") + "}"
                 last = p.range.upperBound
             }
-            out += String(decoding: b[last...], as: UTF8.self)
+            out += String(utf8: b.extracting(last..<b.count))
             return out
         }
     }
@@ -310,7 +309,6 @@ public enum WidgetCanvasReplies {
 
 extension CanvasWords {
     static func placeholderPairs(_ json: String) -> [(id: Int, key: Int)] {
-        var json = json
-        return json.withUTF8 { b in placeholders(b).map { ($0.id, $0.key) } }
+        return json.withSpan { b in placeholders(b).map { ($0.id, $0.key) } }
     }
 }

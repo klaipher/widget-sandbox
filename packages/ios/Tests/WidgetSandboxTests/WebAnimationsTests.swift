@@ -220,6 +220,7 @@ final class WebAnimationsTests: QuickJSTestCase {
 
     /// A seek, then a layout query in the same task: the shim sends the anim batch before the query, the host keeps the two
     /// in order (anim used to be posted past the paced queue), and the renderer answers from the seeked frame.
+    @MainActor
     func testLayoutQueryAfterASeekAnswersFromTheNewFrame() throws {
         let html = "<div id=p style='width:20px;height:10px'></div><p id=out></p><script>setTimeout(function(){var el=document.getElementById('p'),a=el.animate([{width:'20px'},{width:'120px'}],{duration:1000,fill:'forwards'});a.pause();a.currentTime=250;document.getElementById('out').textContent='w='+Math.round(el.getBoundingClientRect().width);},50);</script>"
         for asyncValidation in [false, true] {

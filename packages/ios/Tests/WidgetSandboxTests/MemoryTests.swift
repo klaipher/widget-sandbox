@@ -168,8 +168,8 @@ final class MemoryTests: QuickJSTestCase {
     }
 }
 
-private final class StubRenderer: Renderer {
-    let view = PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+private final class StubRenderer: Renderer, @unchecked Sendable {
+    let view = MainActor.assumeIsolated { PlatformView(frame: CGRect(x: 0, y: 0, width: 300, height: 100)) }  // XCTest runs these on the main thread
     var onMessage: ((String) -> Void)?
     var onDiag: ((String, String) -> Void)?
 

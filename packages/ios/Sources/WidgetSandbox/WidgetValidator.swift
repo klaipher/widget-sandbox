@@ -48,7 +48,12 @@ extension WidgetValidator {
 public enum WidgetValidators {
     /// Makes every validator of this process from now on: theme, resources, whether it may share a thread with other
     /// widgets' validators, diagnostics. Nil: `TrustedValidator`, in this process. Main thread, once at start.
-    public static var factory: ((_ theme: String, _ resources: SandboxResources, _ shared: Bool, _ onDiag: @escaping (String, String) -> Void) -> WidgetValidator)?
+    public static var factory: Factory? {
+        get { factoryHook.withLock { $0 } }
+        set { factoryHook.withLock { $0 = newValue } }
+    }
+    public typealias Factory = (_ theme: String, _ resources: SandboxResources, _ shared: Bool, _ onDiag: @escaping (String, String) -> Void) -> WidgetValidator
+    private static let factoryHook = Guarded<Factory?>(nil)
 
     static func make(theme: String, resources: SandboxResources, shared: Bool, onDiag: @escaping (String, String) -> Void) -> WidgetValidator {
         if let factory {

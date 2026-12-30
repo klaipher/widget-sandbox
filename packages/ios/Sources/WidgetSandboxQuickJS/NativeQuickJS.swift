@@ -8,7 +8,7 @@ import CQuickJS
 import Foundation
 @_spi(QuickJSEngines) import WidgetSandbox
 
-final class NativeQuickJS: QuickJSEngine {
+@safe final class NativeQuickJS: QuickJSEngine {
     let runtime: OpaquePointer
     let context: OpaquePointer
     private var functions: [Int32: ([String]) -> HostReturn] = [:]
@@ -26,47 +26,47 @@ final class NativeQuickJS: QuickJSEngine {
     /// only *detects* overflow against this limit; the OS kills the process at the
     /// real one. A debug build of quickjs-ng needs ~10 KB of C stack per JS call.
     public init(memoryLimitBytes: Int, maxStackBytes: Int = 384 << 10) {
-        runtime = JS_NewRuntime()
-        JS_SetMaxStackSize(runtime, maxStackBytes)
+        unsafe runtime = unsafe JS_NewRuntime()
+        unsafe JS_SetMaxStackSize(runtime, maxStackBytes)
         // The limit applies once the context exists: a limit too small for the
         // context itself must fail the first evaluation, not the initializer.
-        context = JS_NewContext(runtime)
-        JS_SetMemoryLimit(runtime, memoryLimitBytes)
-        let opaque = Unmanaged.passUnretained(self).toOpaque()
-        JS_SetContextOpaque(context, opaque)
+        unsafe context = unsafe JS_NewContext(runtime)
+        unsafe JS_SetMemoryLimit(runtime, memoryLimitBytes)
+        let opaque = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe JS_SetContextOpaque(context, opaque)
         // No module loader is installed: `import()` of anything fails inside the sandbox.
-        JS_SetInterruptHandler(runtime, { _, opaque in
-            guard let opaque else { return 0 }
-            let ctx = Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
+        unsafe JS_SetInterruptHandler(runtime, { _, opaque in
+            guard let opaque = unsafe opaque else { return 0 }
+            let ctx = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
             if ProcessInfo.processInfo.systemUptime > ctx.deadline || (ctx.cpuDeadline != .infinity && QuickJSContext.threadCPUTime() > ctx.cpuDeadline) {
                 ctx.interrupted = true
                 return 1
             }
             return 0
-        }, opaque)
+        }, unsafe opaque)
     }
 
-    private var captured: [String: JSValue] = [:]
+    private var captured: [String: JSValue] = unsafe [:]
 
     deinit {
-        for value in captured.values { qjs_free_value(context, value) }
-        JS_FreeContext(context)
-        JS_FreeRuntime(runtime)
+        for unsafe value in unsafe captured.values { unsafe qjs_free_value(context, value) }
+        unsafe JS_FreeContext(context)
+        unsafe JS_FreeRuntime(runtime)
     }
 
-    public var memoryUsed: Int { qjs_memory_used(runtime) }
+    public var memoryUsed: Int { unsafe qjs_memory_used(runtime) }
 
     /// A prewarmed runtime adopts the limit of the host that takes it.
-    public func setMemoryLimit(_ bytes: Int) { JS_SetMemoryLimit(runtime, bytes) }
+    public func setMemoryLimit(_ bytes: Int) { unsafe JS_SetMemoryLimit(runtime, bytes) }
 
     /// `JS_ComputeMemoryUsage` in bytes, for diagnostics and memory tests.
     public var memoryUsage: [String: Int] {
         var u = JSMemoryUsage()
-        JS_ComputeMemoryUsage(runtime, &u)
+        unsafe JS_ComputeMemoryUsage(runtime, &u)
         return ["malloc": Int(u.malloc_size), "used": Int(u.memory_used_size), "atoms": Int(u.atom_size), "strings": Int(u.str_size), "objects": Int(u.obj_size), "properties": Int(u.prop_size), "shapes": Int(u.shape_size), "functions": Int(u.js_func_size), "bytecode": Int(u.js_func_code_size), "pc2line": Int(u.js_func_pc2line_size), "binary": Int(u.binary_object_size)]
     }
 
-    public func collectGarbage() { JS_RunGC(runtime) }
+    public func collectGarbage() { unsafe JS_RunGC(runtime) }
 
     // MARK: host functions
 
@@ -74,8 +74,8 @@ final class NativeQuickJS: QuickJSEngine {
     public func registerFunction(_ name: String, _ handler: @escaping ([String]) -> HostReturn) {
         let magic = Int32(functions.count)
         functions[magic] = handler
-        let fn = qjs_new_cfunction_magic(context, hostTrampoline, name, 2, magic)
-        _ = qjs_set_global_prop(context, name, fn) // takes ownership of fn
+        let fn = unsafe qjs_new_cfunction_magic(context, hostTrampoline, name, 2, magic)
+        _ = unsafe qjs_set_global_prop(context, name, fn) // takes ownership of fn
     }
 
     fileprivate func dispatch(magic: Int32, args: [String]) -> HostReturn {
@@ -84,13 +84,13 @@ final class NativeQuickJS: QuickJSEngine {
 
     fileprivate func toJS(_ value: HostReturn) -> JSValue {
         switch value {
-        case .undefined: return qjs_undefined()
-        case .null: return qjs_null()
-        case .string(let s): return s.withCString { qjs_new_string(context, $0) }
-        case .number(let n): return qjs_new_float64(context, n)
+        case .undefined: return unsafe qjs_undefined()
+        case .null: return unsafe qjs_null()
+        case .string(let s): return s.withCString { unsafe qjs_new_string(context, $0) }
+        case .number(let n): return unsafe qjs_new_float64(context, n)
         case .arrayBuffer(let data):
-            return data.withUnsafeBytes { buf in
-                qjs_new_array_buffer_copy(context, buf.bindMemory(to: UInt8.self).baseAddress, data.count)
+            return unsafe data.withUnsafeBytes { buf in
+                unsafe qjs_new_array_buffer_copy(context, buf.bindMemory(to: UInt8.self).baseAddress, data.count)
             }
         }
     }
@@ -101,23 +101,23 @@ final class NativeQuickJS: QuickJSEngine {
     /// was created; re-read it on every entry so a call from another thread (or
     /// from a different depth of the same one) is measured against the right stack.
     /// Contexts in the product are pinned to a JSThread anyway — this is the belt.
-    private func enterJS() { JS_UpdateStackTop(runtime) }
+    private func enterJS() { unsafe JS_UpdateStackTop(runtime) }
 
     private func takeException() -> QuickJSError {
-        guard let c = qjs_take_exception_description(context) else { return .exception("unknown error") }
-        defer { free(c) }
-        return .exception(String(cString: c))
+        guard let c = unsafe qjs_take_exception_description(context) else { return .exception("unknown error") }
+        defer { unsafe free(c) }
+        return unsafe .exception(String(cString: c))
     }
 
     private func readResult(_ v: JSValue) -> JSResult {
-        defer { qjs_free_value(context, v) }
-        if qjs_is_string(v) {
+        defer { unsafe qjs_free_value(context, v) }
+        if unsafe qjs_is_string(v) {
             var length = 0
-            guard let c = JS_ToCStringLen2(context, &length, v, false) else { return .undefined }
-            defer { JS_FreeCString(context, c) }
-            return .string(String(decoding: UnsafeRawBufferPointer(start: c, count: length), as: UTF8.self))
+            guard let c = unsafe JS_ToCStringLen2(context, &length, v, false) else { return .undefined }
+            defer { unsafe JS_FreeCString(context, c) }
+            return unsafe .string(String(decoding: UnsafeRawBufferPointer(start: c, count: length), as: UTF8.self))
         }
-        if qjs_is_number(v) { return .number(qjs_to_float64(context, v)) }
+        if unsafe qjs_is_number(v) { return unsafe .number(qjs_to_float64(context, v)) }
         return .undefined
     }
 
@@ -127,12 +127,12 @@ final class NativeQuickJS: QuickJSEngine {
         var bytes = Array(code.utf8)
         bytes.append(0)
         let v = bytes.withUnsafeBufferPointer { buf in
-            buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
-                qjs_eval(context, ptr, buf.count - 1, filename, asModule)
+            unsafe buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { ptr in
+                unsafe qjs_eval(context, ptr, buf.count - 1, filename, asModule)
             }
         }
-        if qjs_is_exception(v) { throw takeException() }
-        return readResult(v)
+        if unsafe qjs_is_exception(v) { throw takeException() }
+        return unsafe readResult(v)
     }
 
     /// Runs one of our own precompiled bundles (`.qbc`, see qjs_shim.h), checked
@@ -142,13 +142,13 @@ final class NativeQuickJS: QuickJSEngine {
     public func evaluateBytecode(_ blob: Data, source: String) throws -> JSResult {
         enterJS()
         var source = source
-        let v = blob.withUnsafeBytes { b in
+        let v = unsafe blob.withUnsafeBytes { b in
             source.withUTF8 { s in
-                qjs_eval_bytecode(context, b.bindMemory(to: UInt8.self).baseAddress, blob.count, s.withMemoryRebound(to: CChar.self) { $0.baseAddress }, s.count)
+                unsafe qjs_eval_bytecode(context, b.bindMemory(to: UInt8.self).baseAddress, blob.count, s.withMemoryRebound(to: CChar.self) { $0.baseAddress }, s.count)
             }
         }
-        if qjs_is_exception(v) { throw takeException() }
-        return readResult(v)
+        if unsafe qjs_is_exception(v) { throw takeException() }
+        return unsafe readResult(v)
     }
 
     /// Compiles `code` into the same container the build ships (tests).
@@ -159,38 +159,38 @@ final class NativeQuickJS: QuickJSEngine {
         bytes.append(0)
         var len = 0
         let blob = bytes.withUnsafeBufferPointer { buf in
-            buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { qjs_compile_bytecode(context, $0, buf.count - 1, filename, &len) }
+            unsafe buf.baseAddress!.withMemoryRebound(to: CChar.self, capacity: buf.count) { unsafe qjs_compile_bytecode(context, $0, buf.count - 1, filename, &len) }
         }
-        guard let blob else { throw takeException() }
-        defer { qjs_free_bytecode(context, blob) }
-        return Data(bytes: blob, count: len)
+        guard let blob = unsafe blob else { throw takeException() }
+        defer { unsafe qjs_free_bytecode(context, blob) }
+        return unsafe Data(bytes: blob, count: len)
     }
 
-    private var wordFunctions: [Int32: (Double, UnsafeBufferPointer<Double>, String) -> Void] = [:]
+    private var wordFunctions: [Int32: (Double, Span<Double>, String) -> Void] = [:]
 
     /// `name(number, words: Float64Array, text)`: the words are only valid during the call.
-    public func registerWordsFunction(_ name: String, _ handler: @escaping (Double, UnsafeBufferPointer<Double>, String) -> Void) {
+    public func registerWordsFunction(_ name: String, _ handler: @escaping (Double, Span<Double>, String) -> Void) {
         let magic = Int32(wordFunctions.count)
         wordFunctions[magic] = handler
-        let fn = qjs_new_cfunction_magic(context, wordsTrampoline, name, 3, magic)
-        _ = qjs_set_global_prop(context, name, fn)
+        let fn = unsafe qjs_new_cfunction_magic(context, wordsTrampoline, name, 3, magic)
+        _ = unsafe qjs_set_global_prop(context, name, fn)
     }
 
-    private var opsFunctions: [Int32: (UnsafeBufferPointer<Int32>, UnsafeBufferPointer<UInt8>) -> Void] = [:]
+    private var opsFunctions: [Int32: (Span<Int32>, Span<UInt8>) -> Void] = [:]
 
     /// `name(words: Int32Array, strings: string)`: the words and the string's UTF-8 are only valid during the call.
-    public func registerOpsFunction(_ name: String, _ handler: @escaping (UnsafeBufferPointer<Int32>, UnsafeBufferPointer<UInt8>) -> Void) {
+    public func registerOpsFunction(_ name: String, _ handler: @escaping (Span<Int32>, Span<UInt8>) -> Void) {
         let magic = Int32(opsFunctions.count)
         opsFunctions[magic] = handler
-        let fn = qjs_new_cfunction_magic(context, opsTrampoline, name, 2, magic)
-        _ = qjs_set_global_prop(context, name, fn)
+        let fn = unsafe qjs_new_cfunction_magic(context, opsTrampoline, name, 2, magic)
+        _ = unsafe qjs_set_global_prop(context, name, fn)
     }
 
-    fileprivate func dispatchOps(magic: Int32, words: UnsafeBufferPointer<Int32>, strings: UnsafeBufferPointer<UInt8>) {
+    fileprivate func dispatchOps(magic: Int32, words: Span<Int32>, strings: Span<UInt8>) {
         opsFunctions[magic]?(words, strings)
     }
 
-    fileprivate func dispatchWords(magic: Int32, number: Double, words: UnsafeBufferPointer<Double>, text: String) {
+    fileprivate func dispatchWords(magic: Int32, number: Double, words: Span<Double>, text: String) {
         wordFunctions[magic]?(number, words, text)
     }
 
@@ -198,13 +198,13 @@ final class NativeQuickJS: QuickJSEngine {
     @discardableResult
     public func captureGlobalFunction(_ name: String) -> Bool {
         enterJS()
-        let fn = qjs_get_global_prop(context, name)
-        guard qjs_is_function(context, fn) else {
-            qjs_free_value(context, fn)
+        let fn = unsafe qjs_get_global_prop(context, name)
+        guard unsafe qjs_is_function(context, fn) else {
+            unsafe qjs_free_value(context, fn)
             return false
         }
-        if let old = captured[name] { qjs_free_value(context, old) }
-        captured[name] = fn
+        if let old = unsafe captured[name] { unsafe qjs_free_value(context, old) }
+        unsafe captured[name] = unsafe fn
         return true
     }
 
@@ -212,21 +212,21 @@ final class NativeQuickJS: QuickJSEngine {
     @discardableResult
     public func call(_ name: String, _ args: [String]) throws -> JSResult {
         enterJS()
-        let own = captured[name] == nil
-        let fn = captured[name] ?? qjs_get_global_prop(context, name)
-        defer { if own { qjs_free_value(context, fn) } }
-        guard qjs_is_function(context, fn) else { throw QuickJSError.notAFunction(name) }
-        var argv = args.map { arg -> JSValue in
+        let own = unsafe captured[name] == nil
+        let fn = unsafe captured[name] ?? qjs_get_global_prop(context, name)
+        defer { if own { unsafe qjs_free_value(context, fn) } }
+        guard unsafe qjs_is_function(context, fn) else { throw QuickJSError.notAFunction(name) }
+        var argv = unsafe args.map { arg -> JSValue in
             var arg = arg
-            return arg.withUTF8 { b in b.withMemoryRebound(to: CChar.self) { qjs_new_string_len(context, $0.baseAddress, $0.count) } }
+            return arg.withUTF8 { b in unsafe b.withMemoryRebound(to: CChar.self) { unsafe qjs_new_string_len(context, $0.baseAddress, $0.count) } }
         }
-        defer { for v in argv { qjs_free_value(context, v) } }
-        let r = argv.withUnsafeMutableBufferPointer { buf in qjs_call(context, fn, Int32(buf.count), buf.baseAddress) }
-        if qjs_is_exception(r) { throw takeException() }
-        return readResult(r)
+        defer { for unsafe v in unsafe argv { unsafe qjs_free_value(context, v) } }
+        let r = argv.withUnsafeMutableBufferPointer { buf in unsafe qjs_call(context, fn, Int32(buf.count), buf.baseAddress) }
+        if unsafe qjs_is_exception(r) { throw takeException() }
+        return unsafe readResult(r)
     }
 
-    var nativeContext: OpaquePointer? { context }
+    var nativeContext: OpaquePointer? { unsafe context }
 
     private var sideChannelFunctions: [Int32: ([Widget3DArgument]) -> HostReturn] = [:]
 
@@ -235,8 +235,8 @@ final class NativeQuickJS: QuickJSEngine {
     func registerSideChannelFunction(_ name: String, _ handler: @escaping ([Widget3DArgument]) -> HostReturn) -> Bool {
         let magic = Int32(sideChannelFunctions.count)
         sideChannelFunctions[magic] = handler
-        let fn = qjs_new_cfunction_magic(context, sideChannelTrampoline, name, 8, magic)
-        _ = qjs_set_global_prop(context, name, fn)
+        let fn = unsafe qjs_new_cfunction_magic(context, sideChannelTrampoline, name, 8, magic)
+        _ = unsafe qjs_set_global_prop(context, name, fn)
         return true
     }
 
@@ -244,14 +244,14 @@ final class NativeQuickJS: QuickJSEngine {
         sideChannelFunctions[magic]?(args) ?? .undefined
     }
 
-    public var hasPendingJob: Bool { qjs_is_job_pending(runtime) }
+    public var hasPendingJob: Bool { unsafe qjs_is_job_pending(runtime) }
 
     /// Runs queued promise jobs. Errors thrown by jobs are reported through `onError` and do not stop the loop.
     public func executePendingJobs(onError: (QuickJSError) -> Void) {
         enterJS()
         for _ in 0..<100 {
             var ctx: OpaquePointer? = nil
-            let r = qjs_execute_pending_job(runtime, &ctx)
+            let r = unsafe qjs_execute_pending_job(runtime, &ctx)
             if r < 0 { onError(takeException()); continue }
             if r == 0 { break }
         }
@@ -260,72 +260,75 @@ final class NativeQuickJS: QuickJSEngine {
 
 /// Single C trampoline for every registered host function; `magic` selects the Swift closure.
 private func hostTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: Int32, _ argv: UnsafeMutablePointer<JSValue>?, _ magic: Int32) -> JSValue {
-    guard let ctxPtr, let opaque = JS_GetContextOpaque(ctxPtr) else { return qjs_undefined() }
-    let ctx = Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
+    guard let ctxPtr = unsafe ctxPtr, let opaque = unsafe JS_GetContextOpaque(ctxPtr) else { return unsafe qjs_undefined() }
+    let ctx = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
     var args: [String] = []
     args.reserveCapacity(Int(argc))
     for i in 0..<Int(argc) {
-        let v = argv![i]
-        if qjs_is_string(v), let c = qjs_to_cstring(ctxPtr, v) {
-            args.append(String(cString: c))
-            qjs_free_cstring(ctxPtr, c)
-        } else if qjs_is_number(v) {
-            let d = qjs_to_float64(ctxPtr, v)
+        guard let v = unsafe argv?[i] else { break }
+        if unsafe qjs_is_string(v), let c = unsafe qjs_to_cstring(ctxPtr, v) {
+            unsafe args.append(String(cString: c))
+            unsafe qjs_free_cstring(ctxPtr, c)
+        } else if unsafe qjs_is_number(v) {
+            let d = unsafe qjs_to_float64(ctxPtr, v)
             args.append(d == d.rounded() && abs(d) < 1e15 ? String(Int64(d)) : String(d))
         } else {
             args.append("")
         }
     }
-    return ctx.toJS(ctx.dispatch(magic: magic, args: args))
+    return unsafe ctx.toJS(ctx.dispatch(magic: magic, args: args))
 }
 
 private func wordsTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: Int32, _ argv: UnsafeMutablePointer<JSValue>?, _ magic: Int32) -> JSValue {
-    guard let ctxPtr, let opaque = JS_GetContextOpaque(ctxPtr), argc >= 3, let argv else { return qjs_undefined() }
-    let ctx = Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
-    guard qjs_is_number(argv[0]), qjs_is_string(argv[2]) else { return qjs_undefined() }
+    guard let ctxPtr = unsafe ctxPtr, let opaque = unsafe JS_GetContextOpaque(ctxPtr), argc >= 3, let argv = unsafe argv else { return unsafe qjs_undefined() }
+    let ctx = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
+    guard unsafe qjs_is_number(argv[0]), unsafe qjs_is_string(argv[2]) else { return unsafe qjs_undefined() }
     var pointer: UnsafeMutablePointer<UInt8>?
     var length = 0
-    guard qjs_typed_array_bytes(ctxPtr, argv[1], &pointer, &length) == Int32(JS_TYPED_ARRAY_FLOAT64.rawValue), let pointer, length % 8 == 0 else { return qjs_undefined() }
+    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[1], &pointer, &length) == Int32(JS_TYPED_ARRAY_FLOAT64.rawValue), let pointer = unsafe pointer, length % 8 == 0 else { return unsafe qjs_undefined() }
     var count = 0
-    guard let c = JS_ToCStringLen2(ctxPtr, &count, argv[2], false) else { return qjs_undefined() }
-    let text = String(decoding: UnsafeRawBufferPointer(start: c, count: count), as: UTF8.self)
-    JS_FreeCString(ctxPtr, c)
-    let number = qjs_to_float64(ctxPtr, argv[0])
-    let words = UnsafeRawPointer(pointer).bindMemory(to: Double.self, capacity: length / 8)
-    ctx.dispatchWords(magic: magic, number: number, words: UnsafeBufferPointer(start: words, count: length / 8), text: text)
-    return qjs_undefined()
+    guard let c = unsafe JS_ToCStringLen2(ctxPtr, &count, argv[2], false) else { return unsafe qjs_undefined() }
+    let text = unsafe String(decoding: UnsafeRawBufferPointer(start: c, count: count), as: UTF8.self)
+    unsafe JS_FreeCString(ctxPtr, c)
+    let number = unsafe qjs_to_float64(ctxPtr, argv[0])
+    let words = unsafe UnsafeRawPointer(pointer).bindMemory(to: Double.self, capacity: length / 8)
+    let view = unsafe UnsafeBufferPointer(start: words, count: length / 8)
+    unsafe ctx.dispatchWords(magic: magic, number: number, words: view.span, text: text)
+    return unsafe qjs_undefined()
 }
 
 private func opsTrampoline(_ ctxPtr: OpaquePointer?, _ this: JSValue, _ argc: Int32, _ argv: UnsafeMutablePointer<JSValue>?, _ magic: Int32) -> JSValue {
-    guard let ctxPtr, let opaque = JS_GetContextOpaque(ctxPtr), argc >= 2, let argv, qjs_is_string(argv[1]) else { return qjs_undefined() }
-    let ctx = Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
+    guard let ctxPtr = unsafe ctxPtr, let opaque = unsafe JS_GetContextOpaque(ctxPtr), argc >= 2, let argv = unsafe argv, unsafe qjs_is_string(argv[1]) else { return unsafe qjs_undefined() }
+    let ctx = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
     var pointer: UnsafeMutablePointer<UInt8>?
     var length = 0
-    guard qjs_typed_array_bytes(ctxPtr, argv[0], &pointer, &length) == Int32(JS_TYPED_ARRAY_INT32.rawValue), let pointer, length % 4 == 0 else { return qjs_undefined() }
+    guard unsafe qjs_typed_array_bytes(ctxPtr, argv[0], &pointer, &length) == Int32(JS_TYPED_ARRAY_INT32.rawValue), let pointer = unsafe pointer, length % 4 == 0 else { return unsafe qjs_undefined() }
     var count = 0
-    guard let c = JS_ToCStringLen2(ctxPtr, &count, argv[1], false) else { return qjs_undefined() }
-    defer { JS_FreeCString(ctxPtr, c) }
-    let words = UnsafeRawPointer(pointer).bindMemory(to: Int32.self, capacity: length / 4)
-    let bytes = UnsafeRawPointer(c).bindMemory(to: UInt8.self, capacity: count)
-    ctx.dispatchOps(magic: magic, words: UnsafeBufferPointer(start: words, count: length / 4), strings: UnsafeBufferPointer(start: bytes, count: count))
-    return qjs_undefined()
+    guard let c = unsafe JS_ToCStringLen2(ctxPtr, &count, argv[1], false) else { return unsafe qjs_undefined() }
+    defer { unsafe JS_FreeCString(ctxPtr, c) }
+    let words = unsafe UnsafeRawPointer(pointer).bindMemory(to: Int32.self, capacity: length / 4)
+    let bytes = unsafe UnsafeRawPointer(c).bindMemory(to: UInt8.self, capacity: count)
+    let wordView = unsafe UnsafeBufferPointer(start: words, count: length / 4)
+    let byteView = unsafe UnsafeBufferPointer(start: bytes, count: count)
+    unsafe ctx.dispatchOps(magic: magic, words: wordView.span, strings: byteView.span)
+    return unsafe qjs_undefined()
 }
 
 private func sideChannelTrampoline(_ ctx: OpaquePointer?, _ this: JSValue, _ argc: Int32, _ argv: UnsafeMutablePointer<JSValue>?, _ magic: Int32) -> JSValue {
-    guard let ctx, let argv, argc > 0, Int(argc) <= Widget3DChannel.maxArguments, let opaque = JS_GetContextOpaque(ctx) else {
-        return qjs_undefined()
+    guard let ctx = unsafe ctx, let argv = unsafe argv, argc > 0, Int(argc) <= Widget3DChannel.maxArguments, let opaque = unsafe JS_GetContextOpaque(ctx) else {
+        return unsafe qjs_undefined()
     }
-    let engine = Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
+    let engine = unsafe Unmanaged<NativeQuickJS>.fromOpaque(opaque).takeUnretainedValue()
     var args: [Widget3DArgument] = []
     args.reserveCapacity(Int(argc))
     for i in 0 ..< Int(argc) {
-        let value = argv[i]
-        if qjs_is_number(value) {
-            args.append(.number(qjs_to_float64(ctx, value)))
-        } else if qjs_is_string(value) {
-            if i == 0, let c = qjs_to_cstring(ctx, value) {
-                let op = String(cString: c)
-                qjs_free_cstring(ctx, c)
+        let value = unsafe argv[i]
+        if unsafe qjs_is_number(value) {
+            unsafe args.append(.number(qjs_to_float64(ctx, value)))
+        } else if unsafe qjs_is_string(value) {
+            if i == 0, let c = unsafe qjs_to_cstring(ctx, value) {
+                let op = unsafe String(cString: c)
+                unsafe qjs_free_cstring(ctx, c)
                 args.append(op.utf8.count <= 32 ? .string(op) : .none)
             } else {
                 args.append(.none)
@@ -333,22 +336,22 @@ private func sideChannelTrampoline(_ ctx: OpaquePointer?, _ this: JSValue, _ arg
         } else {
             var pointer: UnsafeMutablePointer<UInt8>?
             var length = 0
-            let type = qjs_typed_array_bytes(ctx, value, &pointer, &length)
-            if type >= 0, let pointer {
+            let type = unsafe qjs_typed_array_bytes(ctx, value, &pointer, &length)
+            if type >= 0, let pointer = unsafe pointer {
                 let kind: Widget3DBytes.Kind = type == Int32(JS_TYPED_ARRAY_FLOAT32.rawValue) ? .float32 : type == Int32(JS_TYPED_ARRAY_UINT16.rawValue) ? .uint16 : type == Int32(JS_TYPED_ARRAY_UINT32.rawValue) ? .uint32 : .other
-                args.append(.bytes(Widget3DBytes(borrowedPointer: UnsafeRawPointer(pointer), length: length, kind: kind)))
+                unsafe args.append(.bytes(Widget3DBytes(borrowedPointer: UnsafeRawPointer(pointer), length: length, kind: kind)))
             } else {
-                if type < 0, let pending = qjs_take_exception_description(ctx) { free(pending) }
+                if type < 0, let pending = unsafe qjs_take_exception_description(ctx) { unsafe free(pending) }
                 args.append(.none)
             }
         }
     }
     switch engine.dispatchSideChannel(magic: magic, args: args) {
     case .number(let n):
-        return qjs_new_float64(ctx, n)
+        return unsafe qjs_new_float64(ctx, n)
     case .string(let s):
-        return s.withCString { qjs_new_string(ctx, $0) }
+        return s.withCString { unsafe qjs_new_string(ctx, $0) }
     default:
-        return qjs_undefined()
+        return unsafe qjs_undefined()
     }
 }

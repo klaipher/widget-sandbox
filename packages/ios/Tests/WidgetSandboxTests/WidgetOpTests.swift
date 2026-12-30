@@ -44,10 +44,11 @@ final class WidgetOpTests: QuickJSTestCase {
         }
     }
 
+    @MainActor
     func testDefaultTypedDeliveryFallsBackToTheJSONMessage() throws {
         final class JSONOnly: Renderer {
             var sent: [String] = []
-            var view: PlatformView { PlatformView() }
+            var view: PlatformView { MainActor.assumeIsolated { PlatformView() } }
             var onMessage: ((String) -> Void)?
             var onDiag: ((String, String) -> Void)?
             func load() {}
