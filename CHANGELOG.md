@@ -4,6 +4,11 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- **Wrong-thread calls are checked in debug builds** (2026-12-30): `-disable-dynamic-actor-isolation` is gone from
+  `Package.swift`.
+- **Rust safety** (2026-12-30): the Blitz renderer owns its CoreGraphics and CoreText objects through handles, which fixes a use
+  after free when a font or image cache is emptied on another thread (82fbc5a, 7154e37). The engine's C interface refuses null
+  tables and handles instead of reading through them (b7f7245).
 - **Swift 7 upcoming features** (2026-12-30): the Swift targets and their tests turn on `ExistentialAny`,
   `InternalImportsByDefault`, `MemberImportVisibility`, `NonisolatedNonsendingByDefault`, `InferIsolatedConformances` and
   `ImmutableWeakCaptures`; a new use of a deprecated call and six other clean diagnostic groups is an error, also a
