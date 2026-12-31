@@ -4,6 +4,8 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
+- Update the nested QuickJS fork to its tested QuickJS-NG 0.19.0 merge.
+
 - **Wrong-thread calls are checked in debug builds** (2026-12-30): `-disable-dynamic-actor-isolation` is gone from
   `Package.swift`.
 - **Rust safety** (2026-12-30): the Blitz renderer owns its CoreGraphics and CoreText objects through handles, which fixes a use

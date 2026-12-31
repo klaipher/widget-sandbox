@@ -171,3 +171,5 @@ These were fork changes until this merge; Telegram's macOS line has them, so the
 - `iOS`: `third-party/widget-sandbox/BUILD` of nanogram-ios must add `WidgetParseProbe.swift` to `WidgetSandboxIntl`'s `srcs` with the pin bump
   (the Intl bridge section of `SandboxEngine.swift` calls it under `#if DEBUG`), and `shared-libraries.json` / the Android assets
   (`WidgetSandbox/WidgetJS`, `manifest.txt`) follow the new commit.
+
+The nested QuickJS pin includes QuickJS-NG 0.19.0 with the Telegram host API and native interrupt hooks.
