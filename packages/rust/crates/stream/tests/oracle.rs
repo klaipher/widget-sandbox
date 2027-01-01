@@ -133,7 +133,7 @@ fn encodes_alike() {
     let Some(oracle) = Oracle::find("stream_oracle") else { return };
     let mut random = Lcg::new(0x57_0002);
     let mut c = Comparison::new();
-    let letters = [b's', b'i', b'f', b'b'];
+    let letters = *b"sifb";
     for i in 0..20000 {
         let kind = if random.chance(20) {
             random.next() as u8

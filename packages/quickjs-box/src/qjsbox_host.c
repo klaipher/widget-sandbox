@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __APPLE__
 #include <sys/random.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -563,7 +565,12 @@ u32 w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__previ
 // The engine's hash seeds and the first state of Math.random. 256 bytes is the most the guest's getentropy() asks for.
 u32 w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__preview1 *w, u32 out, u32 len) {
     if (len > 256) return WASI_EINVAL;
+#ifdef __APPLE__
+    arc4random_buf(span(w->box, out, len), len); // getentropy() is not in the iOS SDK
+    return WASI_ESUCCESS;
+#else
     return getentropy(span(w->box, out, len), len) == 0 ? WASI_ESUCCESS : WASI_EIO;
+#endif
 }
 
 // The engine's stdout and stderr go nowhere. The tail of stderr is kept for the fault report: when

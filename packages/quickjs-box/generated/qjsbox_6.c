@@ -2765,7 +2765,7 @@ void w2c_qjsbox_js_weakref_finalizer(w2c_qjsbox* instance, u32 var_p0, u64 var_p
   }
   var_i0 = 1065222u;
   var_i1 = 1063826u;
-  var_i2 = 65759u;
+  var_i2 = 65773u;
   var_i3 = 1054591u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -12672,7 +12672,7 @@ u64 w2c_qjsbox_js_typed_array_constructor_ta(w2c_qjsbox* instance, u32 var_p0, u
   var_B1:;
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -12680,7 +12680,7 @@ u64 w2c_qjsbox_js_typed_array_constructor_ta(w2c_qjsbox* instance, u32 var_p0, u
   var_B0:;
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -37932,7 +37932,7 @@ u64 w2c_qjsbox_js_typed_array_with(w2c_qjsbox* instance, u32 var_p0, u64 var_p1,
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -38968,7 +38968,7 @@ u64 w2c_qjsbox_js_typed_array_set(w2c_qjsbox* instance, u32 var_p0, u64 var_p1, 
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -39316,7 +39316,7 @@ u64 w2c_qjsbox_js_typed_array_set(w2c_qjsbox* instance, u32 var_p0, u64 var_p1, 
   var_B7:;
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -40543,7 +40543,7 @@ u64 w2c_qjsbox_js_typed_array_fill(w2c_qjsbox* instance, u32 var_p0, u64 var_p1,
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -45215,7 +45215,7 @@ u64 w2c_qjsbox_js_typed_array_indexOf(w2c_qjsbox* instance, u32 var_p0, u64 var_
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -46304,7 +46304,7 @@ u64 w2c_qjsbox_js_uint8array_to_base64(w2c_qjsbox* instance, u32 var_p0, u64 var
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -47068,7 +47068,7 @@ u64 w2c_qjsbox_js_uint8array_set_from_base64(w2c_qjsbox* instance, u32 var_p0, u
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -47364,7 +47364,7 @@ u64 w2c_qjsbox_js_uint8array_set_from_hex(w2c_qjsbox* instance, u32 var_p0, u64 
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;

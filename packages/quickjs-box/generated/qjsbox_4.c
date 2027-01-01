@@ -11970,7 +11970,7 @@ void w2c_qjsbox_js_map_mark(w2c_qjsbox* instance, u32 var_p0, u64 var_p1, u32 va
   var_B0:;
   var_i0 = 1058252u;
   var_i1 = 1063826u;
-  var_i2 = 56481u;
+  var_i2 = 56495u;
   var_i3 = 1058170u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -12745,7 +12745,7 @@ void w2c_qjsbox_js_map_iterator_finalizer(w2c_qjsbox* instance, u32 var_p0, u64 
   var_B0:;
   var_i0 = 1049061u;
   var_i1 = 1063826u;
-  var_i2 = 56144u;
+  var_i2 = 56158u;
   var_i3 = 1062043u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -18086,7 +18086,7 @@ u64 w2c_qjsbox_js_map_clear(w2c_qjsbox* instance, u32 var_p0, u64 var_p1, u32 va
   var_B0:;
   var_i0 = 1049061u;
   var_i1 = 1063826u;
-  var_i2 = 56144u;
+  var_i2 = 56158u;
   var_i3 = 1062043u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -18547,7 +18547,7 @@ u64 w2c_qjsbox_js_map_forEach(w2c_qjsbox* instance, u32 var_p0, u64 var_p1, u32 
   var_B0:;
   var_i0 = 1049061u;
   var_i1 = 1063826u;
-  var_i2 = 56144u;
+  var_i2 = 56158u;
   var_i3 = 1062043u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -18855,7 +18855,7 @@ u64 w2c_qjsbox_js_map_iterator_next(w2c_qjsbox* instance, u32 var_p0, u64 var_p1
   var_B1:;
   var_i0 = 1065212u;
   var_i1 = 1063826u;
-  var_i2 = 56575u;
+  var_i2 = 56589u;
   var_i3 = 1050459u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -18863,7 +18863,7 @@ u64 w2c_qjsbox_js_map_iterator_next(w2c_qjsbox* instance, u32 var_p0, u64 var_p1
   var_B0:;
   var_i0 = 1049061u;
   var_i1 = 1063826u;
-  var_i2 = 56144u;
+  var_i2 = 56158u;
   var_i3 = 1062043u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;

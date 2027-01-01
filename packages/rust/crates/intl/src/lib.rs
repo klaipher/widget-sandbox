@@ -1089,6 +1089,21 @@ fn ordinal(lang: &[u8], o: &Operands) -> &'static str {
         }
         return if any(n % 10, &[7, 8]) && !any(n % 100, &[17, 18]) { "many" } else { "other" };
     }
+    if lang == b"bg" {
+        if n != 0 && n % 100 == 0 {
+            return "zero";
+        }
+        if between(n % 100, 11, 18) {
+            return "other";
+        }
+        return match n % 10 {
+            1 => "one",
+            2 => "two",
+            3 | 4 => "few",
+            7 | 8 => "many",
+            _ => "other",
+        };
+    }
     if !o.integral() {
         return "other";
     }
@@ -1106,6 +1121,9 @@ fn ordinal(lang: &[u8], o: &Operands) -> &'static str {
     }
     if is_in(lang, &["fr", "ro", "mo", "ms", "hy", "fil", "tl", "vi", "ga", "lo"]) {
         return if n == 1 { "one" } else { "other" };
+    }
+    if lang == b"es" {
+        return if (n % 10 == 1 && n % 100 != 11) || n % 10 == 3 { "one" } else { "other" };
     }
     if lang == b"ca" {
         return match n {

@@ -8377,7 +8377,7 @@ u64 w2c_qjsbox_js_promise_resolve_thenable_job(w2c_qjsbox* instance, u32 var_p0,
   }
   var_i0 = 1066484u;
   var_i1 = 1063826u;
-  var_i2 = 58318u;
+  var_i2 = 58332u;
   var_i3 = 1064001u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -11200,7 +11200,7 @@ u64 w2c_qjsbox_js_new_uint8array(w2c_qjsbox* instance, u32 var_p0, u64 var_p1) {
   var_B0:;
   var_i0 = 1065252u;
   var_i1 = 1063826u;
-  var_i2 = 65038u;
+  var_i2 = 65052u;
   var_i3 = 1049345u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;

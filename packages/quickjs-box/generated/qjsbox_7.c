@@ -549,7 +549,7 @@ void w2c_qjsbox_reset_weak_ref(w2c_qjsbox* instance, u32 var_p0, u32 var_p1) {
   var_B5:;
   var_i0 = 1058253u;
   var_i1 = 1063826u;
-  var_i2 = 66074u;
+  var_i2 = 66088u;
   var_i3 = 1059304u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -557,7 +557,7 @@ void w2c_qjsbox_reset_weak_ref(w2c_qjsbox* instance, u32 var_p0, u32 var_p1) {
   var_B4:;
   var_i0 = 1049060u;
   var_i1 = 1063826u;
-  var_i2 = 66075u;
+  var_i2 = 66089u;
   var_i3 = 1059304u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -3556,7 +3556,7 @@ u32 w2c_qjsbox_typed_array_is_oob(w2c_qjsbox* instance, u32 var_p0) {
   }
   var_i0 = 1067532u;
   var_i1 = 1063826u;
-  var_i2 = 62493u;
+  var_i2 = 62507u;
   var_i3 = 1063920u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;
@@ -6304,7 +6304,7 @@ u64 w2c_qjsbox_promise_reaction_job(w2c_qjsbox* instance, u32 var_p0, u32 var_p1
   }
   var_i0 = 1066467u;
   var_i1 = 1063826u;
-  var_i2 = 58204u;
+  var_i2 = 58218u;
   var_i3 = 1063965u;
   w2c_qjsbox_0x5F_assert_fail(instance, var_i0, var_i1, var_i2, var_i3);
   wasm_rt_local_memory_size = (&instance->w2c_memory)->size;

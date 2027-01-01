@@ -539,6 +539,19 @@ const char* ordinal(const std::string& lang, const Operands& o) {
         if (n % 10 == 2 && n % 100 != 12) return "two";
         return any(n % 10, {7, 8}) && !any(n % 100, {17, 18}) ? "many" : "other";
     }
+    if (lang == "bg") {
+        if (n != 0 && n % 100 == 0) return "zero";
+        if (between(n % 100, 11, 18)) return "other";
+        switch (n % 10) {
+            case 1: return "one";
+            case 2: return "two";
+            case 3:
+            case 4: return "few";
+            case 7:
+            case 8: return "many";
+            default: return "other";
+        }
+    }
     if (!o.integral()) return "other";
     if (lang == "en") {
         if (n % 10 == 1 && n % 100 != 11) return "one";
@@ -547,6 +560,7 @@ const char* ordinal(const std::string& lang, const Operands& o) {
         return "other";
     }
     if (in(lang, {"fr", "ro", "mo", "ms", "hy", "fil", "tl", "vi", "ga", "lo"})) return n == 1 ? "one" : "other";
+    if (lang == "es") return (n % 10 == 1 && n % 100 != 11) || n % 10 == 3 ? "one" : "other";
     if (lang == "ca") return n == 1 || n == 3 ? "one" : n == 2 ? "two" : n == 4 ? "few" : "other";
     if (lang == "it") return any(n, {8, 11, 80, 800}) ? "many" : "other";
     if (lang == "sv") return any(n % 10, {1, 2}) && !any(n % 100, {11, 12}) ? "one" : "other";
