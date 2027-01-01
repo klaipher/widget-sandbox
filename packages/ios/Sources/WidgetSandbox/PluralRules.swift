@@ -155,6 +155,16 @@ enum CLDRPluralRules {
             if n % 10 == 1 && n % 100 != 11 { return "one" }
             if n % 10 == 2 && n % 100 != 12 { return "two" }
             return [7, 8].contains(n % 10) && ![17, 18].contains(n % 100) ? "many" : "other"
+        case "bg":
+            if n != 0 && n % 100 == 0 { return "zero" }
+            if (11...18).contains(n % 100) { return "other" }
+            switch n % 10 {
+            case 1: return "one"
+            case 2: return "two"
+            case 3, 4: return "few"
+            case 7, 8: return "many"
+            default: return "other"
+            }
         default:
             break
         }
@@ -167,6 +177,8 @@ enum CLDRPluralRules {
             return "other"
         case "fr", "ro", "mo", "ms", "hy", "fil", "tl", "vi", "ga", "lo":
             return n == 1 ? "one" : "other"
+        case "es":
+            return (n % 10 == 1 && n % 100 != 11) || n % 10 == 3 ? "one" : "other"
         case "ca":
             return n == 1 || n == 3 ? "one" : n == 2 ? "two" : n == 4 ? "few" : "other"
         case "it":

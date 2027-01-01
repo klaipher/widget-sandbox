@@ -62,6 +62,13 @@ overriding the clock format. The package still supports macOS 10.13 through 12, 
 - Where: `packages/rust/crates/engine_ffi/src/`, `apps/renderer-blitz/`.
 - Upstream: yes, as is.
 
+### Canvas gradient lifetime on Nova
+
+`SandboxEngine` counts gradient definitions in Canvas words and JSON, including inline JSON in binary batches.
+After 2048 definitions since an explicit collection, it collects at the end of a settled JS task and charges the work
+to the widget's CPU quota. This gives Nova a chance to reclaim dropped gradients before the shim fills its 4096
+slots. `NovaCanvasGradientTests` covers prolonged churn, saved paints and the 4096-live-gradient cap.
+
 ## Merged 2026-12-07: telegram-macos 13.4.0 (d010eb0c) and Telegram-Android 13.4.4 (8cc07581)
 
 Owner rule of 2026-12-07: always take upstream, port ours on top, and the widget-sandbox fork must let both upstream lines

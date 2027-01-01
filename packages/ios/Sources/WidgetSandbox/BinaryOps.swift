@@ -138,6 +138,86 @@ enum BinaryOps {
         }
     }
 
+    /// Word payloads carry most canvas commands. Canvas ops that could not be packed are JSON records in
+    /// this stream. Skip the other records without decoding their strings or modifying the intern table.
+    static func inlineCanvasGradients(words w: Span<Int32>, bytes b: Span<UInt8>) -> Int {
+        guard w.count >= 2, w.count <= maxWords, b.count <= maxStringBytes, w[0] == magic, w[1] >= 0 else { return 0 }
+        // The usual binary batch contains no inline canvas JSON. Find a candidate before walking the records.
+        var candidate = b.index(of: 0x7b, from: 0)
+        while let at = candidate, !b.matches(CanvasBatchFastPath.canvasJSONPrefix, at: at) {
+            candidate = b.index(of: 0x7b, from: at + 1)
+        }
+        guard candidate != nil else { return 0 }
+
+        var strings = Strings(ascii: b.isASCII)
+        var gradients = 0
+        var i = 2
+        var ops = 0
+        func take(_ units: Int32) -> Range<Int>? {
+            guard units >= 0 else { return nil }
+            return strings.take(Int(units), in: b)?.0
+        }
+        func skipFields(_ range: Range<Int>) -> Bool {
+            for index in range where w[index] >= 0 {
+                if take(w[index]) == nil { return false }
+            }
+            return true
+        }
+
+        while i < w.count {
+            let code = Code(rawValue: w[i])
+            i += 1
+            let length: Int
+            let fields: Range<Int>
+            switch code {
+            case .define:
+                guard w.count - i >= 2, take(w[i + 1]) != nil else { return 0 }
+                i += 2
+                continue
+            case .element:
+                guard w.count - i >= 4, w[i + 3] >= 0, Int(w[i + 3]) <= (w.count - i - 4) / 2,
+                      skipFields((i + 1)..<(i + 2)) else { return 0 }
+                length = 4 + 2 * Int(w[i + 3])
+                fields = (i + 4)..<(i + length)
+            case .text, .comment, .data:
+                guard w.count - i >= 2, take(w[i + 1]) != nil else { return 0 }
+                length = 2
+                fields = i..<i
+            case .removeAttribute:
+                length = 2
+                fields = (i + 1)..<(i + 2)
+            case .attribute, .style:
+                length = code == .style ? 4 : 3
+                fields = (i + 1)..<(i + 3)
+            case .insert:
+                length = 3
+                fields = i..<i
+            case .canvas:
+                length = 2
+                fields = i..<i
+            case .remove:
+                length = 1
+                fields = i..<i
+            case .reset:
+                guard i == 3 else { return 0 }
+                continue
+            case .json:
+                guard i < w.count, let range = take(w[i]) else { return 0 }
+                let record = b.extracting(range)
+                if record.matches(CanvasBatchFastPath.canvasJSONPrefix, at: 0) {
+                    gradients += CanvasBatchFastPath.commandCounts(inJSON: record, countGradients: true, batch: false).gradients
+                }
+                length = 1
+                fields = i..<i
+            case nil: return 0
+            }
+            guard length <= w.count - i, skipFields(fields) else { return 0 }
+            i += length
+            ops += 1
+        }
+        return ops == Int(w[1]) && strings.at == b.count ? gradients : 0
+    }
+
     static func decode(words w: Span<Int32>, bytes b: Span<UInt8>, table: BinaryInternTable, icons: IconExpansion? = nil) -> Result<Decoded, Failure> {
         guard w.count >= 2, w.count <= maxWords, b.count <= maxStringBytes, w[0] == magic, w[1] >= 0 else { return .failure(.header) }
         var strings = Strings(ascii: b.isASCII)

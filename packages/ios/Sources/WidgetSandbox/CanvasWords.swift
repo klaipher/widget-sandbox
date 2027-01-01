@@ -151,11 +151,16 @@ enum CanvasWords {
     /// The commands in a payload (the validator's per-send cap, the engine's main-thread cost), nil when it is malformed
     /// (`WidgetCanvasBatch.forEach`'s rules, without building the values).
     static func commandCount(_ batch: WidgetCanvasBatch) -> Int? {
+        commandCounts(batch, countGradients: false)?.commands
+    }
+
+    static func commandCounts(_ batch: WidgetCanvasBatch, countGradients: Bool) -> (commands: Int, gradients: Int)? {
         let w = batch.words
         let strings = Double(batch.strings.count)
         let n = w.count
         var i = 0
         var count = 0
+        var gradients = 0
         while i < n {
             guard n - i >= 4 else { return nil }
             let kind = w[i], name = w[i + 1], argc = w[i + 3]
@@ -178,8 +183,9 @@ enum CanvasWords {
                 }
             }
             count += 1
+            if countGradients, kind == 3 { gradients += 1 }
         }
-        return count
+        return (count, gradients)
     }
 
     /// The `r` commands of a payload `commandCount` takes that validator.ts `canvasCmd` takes as their JSON

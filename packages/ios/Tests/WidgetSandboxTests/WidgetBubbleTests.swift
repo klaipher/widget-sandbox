@@ -98,7 +98,9 @@ final class WidgetBubbleTests: QuickJSTestCase {
         XCTAssertEqual(bubble.resizeAnchor, .bottom)
         XCTAssertEqual(changes.last?.height, 200, "\(changes)")
         XCTAssertEqual(changes.last?.anchor, .bottom, "\(changes)")
-        XCTAssertFalse(changes.contains { $0.height == 100 && $0.anchor == .bottom }, "\(changes)")
+        // A busy main thread may see both tasks at once, so the first height may already carry the new anchor;
+        // the script's height never comes with the old one.
+        XCTAssertFalse(changes.contains { $0.height == 200 && $0.anchor == .top }, "\(changes)")
     }
 
     func testAsyncSnapshotCannotReplaceSnapshotFromNewHost() {

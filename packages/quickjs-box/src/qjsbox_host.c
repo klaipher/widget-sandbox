@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -543,7 +544,7 @@ void w2c_env_emscripten_notify_memory_growth(struct w2c_env *e, u32 memory_index
     (void)memory_index;
 }
 
-enum { WASI_ESUCCESS = 0, WASI_EBADF = 8, WASI_EINVAL = 28 };
+enum { WASI_ESUCCESS = 0, WASI_EBADF = 8, WASI_EINVAL = 28, WASI_EIO = 29 };
 
 // Date.now() and the engine's monotonic clock.
 u32 w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__preview1 *w, u32 clock_id, u64 precision, u32 out) {
@@ -557,6 +558,12 @@ u32 w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__previ
     uint64_t ns = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
     memcpy(p, &ns, 8);
     return WASI_ESUCCESS;
+}
+
+// The engine's hash seeds and the first state of Math.random. 256 bytes is the most the guest's getentropy() asks for.
+u32 w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__preview1 *w, u32 out, u32 len) {
+    if (len > 256) return WASI_EINVAL;
+    return getentropy(span(w->box, out, len), len) == 0 ? WASI_ESUCCESS : WASI_EIO;
 }
 
 // The engine's stdout and stderr go nowhere. The tail of stderr is kept for the fault report: when

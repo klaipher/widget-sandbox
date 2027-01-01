@@ -85,6 +85,10 @@ void wasm_tailcall_w2c_wasi__snapshot__preview1_fd_seek(void **instance_ptr, voi
 u32 w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__preview1*, u32, u32, u32, u32);
 void wasm_tailcall_w2c_wasi__snapshot__preview1_fd_write(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
 
+/* import: 'wasi_snapshot_preview1' 'random_get' */
+u32 w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__preview1*, u32, u32);
+void wasm_tailcall_w2c_wasi__snapshot__preview1_random_get(void **instance_ptr, void *tail_call_stack, wasm_rt_tailcallee_t *next);
+
 /* export: 'memory' */
 wasm_rt_memory_t* w2c_qjsbox_memory(w2c_qjsbox* instance);
 

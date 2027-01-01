@@ -4,7 +4,16 @@ Branch `nanogram`. Base: Telegram's 914a5012 (telegram-macos 13.3.0's pin, merge
 
 ## Unreleased
 
-- Update the nested QuickJS fork to its tested QuickJS-NG 0.19.0 merge.
+- Mac widgets keep drawing through long Canvas animations that recreate gradients.
+- Widgets start from compiled bytecode again. QuickJS-NG 0.19.0 raised the bytecode version to 30 while the shipped
+  `.qbc` files were still version 29, so every engine fell back to parsing the source. They are rebuilt for iOS, Android
+  and desktop, and the boxed QuickJS is rebuilt from the same commit (639afb2).
+- The box imports `random_get` (at most 256 bytes, bounds-checked): QuickJS 0.19.0 seeds its hash tables and
+  `Math.random` from the system's entropy.
+- `Intl.PluralRules` follows the current CLDR ordinals for Bulgarian and Spanish.
+- `tools/build.sh test` of the box reads the bytecode where it lives since the JavaScript moved to its own product.
+
+- Update the nested QuickJS fork to its tested QuickJS-NG 0.19.0 merge, with the size-boundary and module-loading fixes (639afb2).
 
 - **Wrong-thread calls are checked in debug builds** (2026-12-30): `-disable-dynamic-actor-isolation` is gone from
   `Package.swift`.

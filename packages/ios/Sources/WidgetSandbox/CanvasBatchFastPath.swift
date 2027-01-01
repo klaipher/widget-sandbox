@@ -59,6 +59,74 @@ enum CanvasBatchFastPath {
         }
     }
 
+    static let canvasJSONPrefix: StaticString = "{\"op\":\"canvas\",\"id\":"
+
+    /// Count commands for the main-thread cost model. Gradient pressure only counts direct `g` commands
+    /// in the shim's canonical canvas records, including a standalone record from the binary stream.
+    static func commandCounts(inJSON b: Span<UInt8>, countGradients: Bool, batch: Bool = true) -> (commands: Int, gradients: Int) {
+        let needle: StaticString = "\"cmds\":["
+        let n = b.count
+        var count = 0
+        var gradients = 0
+        var outerDepth = 0
+        let canvasOpDepth = batch ? 1 : 0
+        var canvasOp = false
+        var gradientArray = false
+        var i = 0
+        var inString = false
+        var depth = 0 // inside a cmds array: 1 = its elements, more = inside one
+        var expecting = false
+        while i < n {
+            let c = b[i]
+            if inString {
+                if c == 0x5c { i += 2; continue }
+                if c == 0x22 { inString = false }
+                i += 1
+                continue
+            }
+            if depth == 0 {
+                if c == 0x22 {
+                    if b.matches(needle, at: i) {
+                        i += needle.utf8CodeUnitCount
+                        depth = 1
+                        expecting = true
+                        gradientArray = canvasOp && outerDepth == canvasOpDepth + 1
+                        continue
+                    }
+                    inString = true
+                } else if countGradients {
+                    switch c {
+                    case 0x5b, 0x7b:
+                        if outerDepth == canvasOpDepth {
+                            canvasOp = b.matches(canvasJSONPrefix, at: i)
+                        }
+                        outerDepth += 1
+                    case 0x5d, 0x7d:
+                        outerDepth -= 1
+                        if outerDepth == canvasOpDepth { canvasOp = false }
+                    default: break
+                    }
+                }
+                i += 1
+                continue
+            }
+            if depth == 1, expecting, c != 0x2c, c != 0x5d, c != 0x20, c != 0x0a, c != 0x0d, c != 0x09 {
+                count += 1
+                if gradientArray, c == 0x5b, b.matches("[\"g\",", at: i) { gradients += 1 }
+                expecting = false
+            }
+            switch c {
+            case 0x5b, 0x7b: depth += 1
+            case 0x5d, 0x7d: depth -= 1
+            case 0x2c: if depth == 1 { expecting = true }
+            case 0x22: inString = true
+            default: break
+            }
+            i += 1
+        }
+        return (count, gradients)
+    }
+
     static func accept(_ json: String) -> [Int]? {
         guard json.isContiguousUTF8 else { return nil }
         return accept(bytes: json.utf8.span)

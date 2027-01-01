@@ -404,6 +404,12 @@ public final class SandboxEngine {
     /// Canvas word payloads (`__hostCanvas`) for the next ops batch, by key.
     private var stagedCanvas: [Int: WidgetCanvasBatch] = [:]
     private var stagedWords = 0
+    // Nova's heap-triggered GC can arrive after the shim's 4096-slot gradient pool runs out.
+    private static let gradientCollectionThreshold = 2048
+    private var gradientsSinceCollection = 0
+    #if DEBUG
+    private(set) var gradientPressureCollections = 0
+    #endif
     /// Runs on the engine's thread right after the sandbox bundle booted, before widget code (side channels install their globals here).
     public var afterBoot: ((QuickJSContext) -> Void)?
 
@@ -427,7 +433,13 @@ public final class SandboxEngine {
             queue.async { if !self.dead { remote.collectGarbage() } }
             return
         }
-        queue.async { self.js?.collectGarbage() }
+        queue.async { self.collectLocalGarbage() }
+    }
+
+    private func collectLocalGarbage() {
+        guard !dead, let js else { return }
+        gradientsSinceCollection = 0
+        js.collectGarbage()
     }
 
     public func start() {
@@ -489,7 +501,10 @@ public final class SandboxEngine {
                 stagedCanvas = [:]
                 stagedWords = 0
                 stats.ops += Int(words[1])
-                taskOpsCostMs += CpuBudget.opsCostMs(ops: max(0, Int(words[1])), canvasCommands: Self.canvasCommands(in: canvas))
+                chargeCanvasOps(ops: max(0, Int(words[1])), canvas: canvas)
+                if backend == .nova, gradientsSinceCollection < Self.gradientCollectionThreshold {
+                    recordGradientPressure(BinaryOps.inlineCanvasGradients(words: words, bytes: strings))
+                }
                 binaryBatches += 1
                 delegate?.engine(self, binaryOps: BinaryOpsPayload(words: words.array, strings: strings.array), canvas: canvas)
             }
@@ -528,7 +543,7 @@ public final class SandboxEngine {
             return
         }
         bundleEval = ((CACurrentMediaTime() - t0) * 1000, how)
-        js.collectGarbage()
+        collectLocalGarbage()
         prewarmed = true
     }
 
@@ -572,7 +587,7 @@ public final class SandboxEngine {
         }
         task("boot", sliceMs: config.cpuLimitMs) { self.callTw("loaded", "") }
         if !dead { delegate?.engineLoaded(self) }
-        if !dead { js.collectGarbage() }
+        collectLocalGarbage()
         postStats(force: true)
         let queued = pendingBeforeBoot
         pendingBeforeBoot.removeAll()
@@ -814,7 +829,7 @@ public final class SandboxEngine {
             }
             guard self.js != nil else { return } // boot reads `visible` for the shim
             self.dispatch("visibility", "{\"visible\":\(v)}")
-            if !v, !self.dead { self.js?.collectGarbage() }
+            if !v { self.collectLocalGarbage() }
             if v {
                 if self.frameWanted { self.frameWanted = false; self.delegate?.engineRequestsFrame(self) }
                 if !self.deferred.isEmpty { self.wake() }
@@ -932,7 +947,7 @@ public final class SandboxEngine {
             let canvas = stagedCanvas
             stagedCanvas = [:]
             stagedWords = 0
-            taskOpsCostMs += CpuBudget.opsCostMs(ops: ops, canvasCommands: Self.countCanvasCommands(inJSON: arg) + Self.canvasCommands(in: canvas))
+            chargeCanvasOps(ops: ops, canvas: canvas, json: arg)
             delegate?.engine(self, ops: arg, canvas: canvas)
             return .undefined
         case "query":
@@ -1384,9 +1399,17 @@ public final class SandboxEngine {
         body()
         if !dead { settle() }
         if !dead { pumpScripts() }
-        if !dead, js?.hasPendingJob == true { scheduleJobs() }
+        let hasPendingJobs = !dead && js?.hasPendingJob == true
+        if hasPendingJobs { scheduleJobs() }
         // Past the limit but done before the interrupt landed (a loop that ended on the error answers): stopped all the same.
         if !dead, let hit = queryLimitHit { kill(CpuBudget.queryLimitReason(hit, kind: kind)) }
+        // Run outside host callbacks, after scripts and their microtask checkpoint. Charge GC to the widget's JS quota.
+        if !hasPendingJobs, gradientsSinceCollection >= Self.gradientCollectionThreshold {
+            #if DEBUG
+            gradientPressureCollections += 1
+            #endif
+            collectLocalGarbage()
+        }
         stats.tasks += 1
         let cpuMs = (QuickJSContext.threadCPUTime() - c0) * 1000 - excludeMs
         stats.jsMs += cpuMs
@@ -1465,58 +1488,26 @@ public final class SandboxEngine {
         guard let i = s.firstIndex(of: ":") else { return (s, "") }
         return (String(s[..<i]), String(s[s.index(after: i)...]))
     }
-    /// Canvas commands in an ops batch's JSON (the main-thread cost): the elements of each `"cmds":[...]` array; strings
-    /// are skipped (inside one a quote is always `\"`), as is anything nested in a command.
     static func countCanvasCommands(inJSON json: String) -> Int {
-        return json.withSpan { b -> Int in
-            let needle = Array("\"cmds\":[".utf8)
-            let n = b.count
-            var count = 0
-            var i = 0
-            var inString = false
-            var depth = 0 // inside a cmds array: 1 = its elements, more = inside one
-            var expecting = false
-            while i < n {
-                let c = b[i]
-                if inString {
-                    if c == 0x5c { i += 2; continue }
-                    if c == 0x22 { inString = false }
-                    i += 1
-                    continue
-                }
-                if depth == 0 {
-                    if c == 0x22 {
-                        if b.matches(needle.span, at: i) {
-                            i += needle.count
-                            depth = 1
-                            expecting = true
-                            continue
-                        }
-                        inString = true
-                    }
-                    i += 1
-                    continue
-                }
-                if depth == 1, expecting, c != 0x2c, c != 0x5d, c != 0x20, c != 0x0a, c != 0x0d, c != 0x09 {
-                    count += 1
-                    expecting = false
-                }
-                switch c {
-                case 0x5b, 0x7b: depth += 1
-                case 0x5d, 0x7d: depth -= 1
-                case 0x2c: if depth == 1 { expecting = true }
-                case 0x22: inString = true
-                default: break
-                }
-                i += 1
-            }
-            return count
-        }
+        json.withSpan { CanvasBatchFastPath.commandCounts(inJSON: $0, countGradients: false).commands }
     }
 
-    /// Commands in the canvas word payloads staged for a batch.
-    private static func canvasCommands(in canvas: [Int: WidgetCanvasBatch]) -> Int {
-        canvas.values.reduce(0) { $0 + (CanvasWords.commandCount($1) ?? 0) }
+    private func recordGradientPressure(_ gradients: Int) {
+        guard backend == .nova else { return }
+        gradientsSinceCollection = min(Self.gradientCollectionThreshold, gradientsSinceCollection + gradients)
+    }
+
+    private func chargeCanvasOps(ops: Int, canvas: [Int: WidgetCanvasBatch], json: String? = nil) {
+        let countGradients = backend == .nova && gradientsSinceCollection < Self.gradientCollectionThreshold
+        var counts = json?.withSpan { CanvasBatchFastPath.commandCounts(inJSON: $0, countGradients: countGradients) } ?? (commands: 0, gradients: 0)
+        for batch in canvas.values {
+            if let words = CanvasWords.commandCounts(batch, countGradients: countGradients) {
+                counts.commands += words.commands
+                counts.gradients += words.gradients
+            }
+        }
+        recordGradientPressure(counts.gradients)
+        taskOpsCostMs += CpuBudget.opsCostMs(ops: ops, canvasCommands: counts.commands)
     }
 
     private static func countOccurrences(of needle: String, in text: String) -> Int {

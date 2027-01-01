@@ -42,7 +42,7 @@ NUM_OUTPUTS=8
 # What the module may import and must export; a difference stops the build (the surface the host trusts).
 # The three emscripten helpers among the exports (stack and setThrew) come with its runtime; the host never calls them.
 IMPORTS="env.emscripten_notify_memory_growth host.call host.interrupt host.ops host.take host.tz_offset host.words
-wasi_snapshot_preview1.clock_time_get wasi_snapshot_preview1.fd_close wasi_snapshot_preview1.fd_seek wasi_snapshot_preview1.fd_write"
+wasi_snapshot_preview1.clock_time_get wasi_snapshot_preview1.fd_close wasi_snapshot_preview1.fd_seek wasi_snapshot_preview1.fd_write wasi_snapshot_preview1.random_get"
 EXPORTS="__indirect_function_table _emscripten_stack_restore _initialize emscripten_stack_get_current setThrew box_alloc box_call box_capture box_compile box_eval box_eval_bytecode box_free box_gc box_init
 box_job_pending box_memory_usage box_memory_used box_register box_release box_result_kind box_result_len
 box_result_number box_result_ptr box_run_job box_set_memory_limit memory"

@@ -36,10 +36,11 @@ for mode in $MODES; do
 done
 [ "$TEST" = 1 ] || exit 0
 J="$ROOT/packages/ios/Sources/WidgetSandboxResources/WidgetJS"
+Q="$ROOT/packages/ios/Sources/WidgetSandboxQuickJS/WidgetJS"
 FAIL=0
 for mode in $MODES; do
   echo "== selftest, $mode"
   # A zone with daylight saving east of Greenwich, so both the sign and the season are checked.
-  TZ=Europe/Berlin QJSBOX_EXPECT_TZ="-60,-120,12" "$OUT/qjsbox-run-$mode" selftest "$J/sandbox-bundle.js" "$J/sandbox-bundle.qbc" || FAIL=1
+  TZ=Europe/Berlin QJSBOX_EXPECT_TZ="-60,-120,12" "$OUT/qjsbox-run-$mode" selftest "$J/sandbox-bundle.js" "$Q/sandbox-bundle.qbc" || FAIL=1
 done
 exit $FAIL
